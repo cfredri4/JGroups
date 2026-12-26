@@ -540,17 +540,10 @@ public abstract class BaseServer implements Closeable, ConnectionListener {
     }
 
     public void sendToAll(ByteBuffer data) {
-        int pos=data.position(), limit=data.limit();
-        boolean first=true;
         for(Map.Entry<Address,Connection> entry: conns.entrySet()) {
             Connection conn=entry.getValue();
             try {
-                if(!first)
-                    data.position(pos).limit(limit);
-                else
-                    first=false;
-                conn.send(data);
-                first=false;
+                conn.send(data.duplicate());
             }
             catch(Throwable ex) {
                 Address dest=entry.getKey();

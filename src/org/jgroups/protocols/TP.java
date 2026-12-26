@@ -664,16 +664,9 @@ public abstract class TP extends TPConfig implements DiagnosticsHandler.ProbeHan
     }
 
     protected void sendUnicasts(List<PhysicalAddress> dests, ByteBuffer data) throws Exception {
-        int pos=data.position(), limit=data.limit();
-        boolean first=true;
         for(PhysicalAddress dest: dests) {
             try {
-                if(!first)
-                    data.position(pos).limit(limit);
-                else
-                    first=false;
-                sendUnicast(dest, data);
-                first=false;
+                sendUnicast(dest, data.duplicate());
             }
             catch(SocketException | SocketTimeoutException sock_ex) {
                 log.trace(Util.getMessage("FailureSendingToPhysAddr"), local_addr, dest, sock_ex);
