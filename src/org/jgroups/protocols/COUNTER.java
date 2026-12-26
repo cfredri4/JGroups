@@ -639,7 +639,9 @@ public class COUNTER extends Protocol {
         RequestCompletableFuture<T> cf = new RequestCompletableFuture<>(request);
         pending_requests.put(owner, cf);
         sendRequest(coord, request);
-        return cf.orTimeout(timeout, TimeUnit.MILLISECONDS).thenApply(this::updateCounter);
+        return cf.orTimeout(timeout, TimeUnit.MILLISECONDS)
+          .whenComplete((rsp, ex) -> pending_requests.remove(owner, cf))
+          .thenApply(this::updateCounter);
     }
 
     private boolean skipRequest() {
@@ -712,6 +714,8 @@ public class COUNTER extends Protocol {
         @Override
         public void execute(COUNTER protocol, Address sender) {
             for(RequestCompletableFuture<?> cf : protocol.pending_requests.values()) {
+                if(cf.isDone())
+                    continue;
                 Request request=cf.getRequest();
                 protocol.traceResending(request);
                 protocol.sendRequest(protocol.coord, request);
