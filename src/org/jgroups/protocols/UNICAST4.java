@@ -9,6 +9,7 @@ import org.jgroups.util.AverageMinMax;
 import org.jgroups.util.Buffer;
 import org.jgroups.util.FixedBuffer;
 
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntBinaryOperator;
 
 import static org.jgroups.conf.AttributeType.SCALAR;
@@ -47,16 +48,12 @@ public class UNICAST4 extends ReliableUnicast {
 
     @ManagedAttribute(description="Average time blocked",gauge=true)
     public AverageMinMax getAvgTimeBlocked() {
-        AverageMinMax first=null;
+        AverageMinMax avg=new AverageMinMax(1024).unit(TimeUnit.NANOSECONDS);
         for(Entry e: send_table.values()) {
             FixedBuffer<Message> buf=(FixedBuffer<Message>)e.buf();
-            AverageMinMax avg=buf.avgTimeBlocked();
-            if(first == null)
-                first=avg;
-            else
-                first.merge(avg);
+            avg.merge(buf.avgTimeBlocked());
         }
-        return first;
+        return avg;
     }
 
     /**
