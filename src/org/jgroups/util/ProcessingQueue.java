@@ -46,7 +46,7 @@ public class ProcessingQueue<T> {
 
 
     protected void process() {
-        if(!consumer_lock.tryLock())
+        if(consumer_lock.isHeldByCurrentThread() || !consumer_lock.tryLock())
             return;
         try {
             while(true) {
