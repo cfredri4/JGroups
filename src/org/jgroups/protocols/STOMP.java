@@ -258,7 +258,9 @@ public class STOMP extends Protocol implements Runnable {
         if(headers.containsKey("content-length")) {
             int length=Integer.parseInt(headers.get("content-length"));
             body=new byte[length];
-            in.read(body, 0, body.length);
+            in.readFully(body);
+            if(in.readUnsignedByte() != NULL_BYTE)
+                throw new IOException("missing frame terminator");
         }
         else {
             ByteBuffer buf=ByteBuffer.allocate(500);
