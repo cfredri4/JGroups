@@ -7,6 +7,7 @@ import org.jgroups.PhysicalAddress;
 
 import java.io.*;
 import java.net.*;
+import java.util.Arrays;
 import java.util.function.Supplier;
 
 /**
@@ -94,11 +95,16 @@ public class IpAddress implements PhysicalAddress, Constructable<IpAddress> {
         if(ip_addr == null)
             if (other.ip_addr == null) return Integer.compare(port, other.port);
             else return -1;
+        if(other.ip_addr == null)
+            return 1;
 
         h1=ip_addr.hashCode();
         h2=other.ip_addr.hashCode();
         rc=Integer.compare(h1, h2);
-        return rc != 0 ? rc : Integer.compare(port, other.port);
+        if(rc != 0)
+            return rc;
+        rc=Integer.compare(port, other.port);
+        return rc != 0 || ip_addr.equals(other.ip_addr)? rc : Arrays.compareUnsigned(ip_addr.getAddress(), other.ip_addr.getAddress());
     }
 
     public boolean equals(Object obj) {
