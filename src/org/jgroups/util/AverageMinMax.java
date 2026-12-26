@@ -58,16 +58,21 @@ public class AverageMinMax extends Average {
     }
 
     public <T extends Average> T merge(T other) {
-        if(other.count() == 0)
+        if(other == null || other.count() == 0)
             return (T)this;
-        super.merge(other);
+        boolean empty=isEmpty();
+        long old_min=min, old_max=max;
+        if(other instanceof AverageMinMax o && values != null && o.values != null) {
+            for(int i=0; i < other.capacity(); i++)
+                super.add(other.samples[i]);
+            values.addAll(o.values);
+            sorted=false;
+        }
+        else
+            super.merge(other);
         if(other instanceof AverageMinMax o) {
-            this.min=Math.min(min, o.min());
-            this.max=Math.max(max, o.max());
-            if(this.values != null) {
-                this.values.addAll(o.values);
-                sorted=false;
-            }
+            min=empty? o.min() : Math.min(old_min, o.min());
+            max=empty? o.max() : Math.max(old_max, o.max());
         }
         return (T)this;
     }
