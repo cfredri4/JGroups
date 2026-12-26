@@ -1,6 +1,7 @@
 package org.jgroups.protocols.pbcast;
 
 import org.jgroups.*;
+import org.jgroups.annotations.GuardedBy;
 import org.jgroups.logging.Log;
 import org.jgroups.util.*;
 
@@ -31,6 +32,8 @@ public class Merger {
     /** For GET_DIGEST / DIGEST_RSP correlation */
     protected final ResponseCollector<Digest>    digest_collector=new ResponseCollector<>();
     protected MergeId                            merge_id;
+    @GuardedBy("digest_collector")
+    protected MergeId                            digest_merge_id;
     protected final BoundedList<MergeId>         merge_id_history=new BoundedList<>(20);
     protected Future<?>                          merge_killer=null;
     protected final Lock                         lock=new ReentrantLock();
@@ -171,7 +174,15 @@ public class Merger {
     }
 
     public void handleDigestResponse(Address sender, Digest digest) {
-        digest_collector.add(sender, digest);
+        handleDigestResponse(sender, digest, null);
+    }
+
+    public void handleDigestResponse(Address sender, Digest digest, MergeId merge_id) {
+        synchronized(digest_collector) {
+            // Legacy responses contain no merge ID.
+            if(merge_id == null || merge_id.equals(digest_merge_id))
+                digest_collector.add(sender, digest);
+        }
     }
 
 
@@ -376,7 +387,10 @@ public class Merger {
           .putHeader(gms.getId(), new GMS.GmsHeader(GMS.GmsHeader.GET_DIGEST_REQ).mergeId(merge_id));
 
         long max_wait_time=gms.merge_timeout / 2; // gms.merge_timeout is guaranteed to be > 0, verified in init()
-        digest_collector.reset(current_mbrs);
+        synchronized(digest_collector) {
+            digest_merge_id=merge_id;
+            digest_collector.reset(current_mbrs);
+        }
         long start=System.currentTimeMillis();
         gms.getDownProtocol().down(get_digest_req);
 

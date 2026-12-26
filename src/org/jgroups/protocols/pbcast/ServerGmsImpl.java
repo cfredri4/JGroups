@@ -77,5 +77,10 @@ public abstract class ServerGmsImpl extends GmsImpl {
         merger.handleDigestResponse(sender, digest);
     }
 
+    @Override
+    public void handleDigestResponse(Address sender, Digest digest, MergeId merge_id) {
+        merger.handleDigestResponse(sender, digest, merge_id);
+    }
+
     protected void coordChanged(Address from, Address to) {}
 }

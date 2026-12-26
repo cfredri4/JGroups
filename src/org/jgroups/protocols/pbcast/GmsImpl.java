@@ -46,6 +46,9 @@ public abstract class GmsImpl {
     public void            handleMergeView(MergeData data, MergeId merge_id)     {}
     public void            handleMergeCancelled(MergeId merge_id)                {} // only processed by coords
     public void            handleDigestResponse(Address sender, Digest digest)   {} // only processed by coords
+    public void            handleDigestResponse(Address sender, Digest digest, MergeId merge_id) {
+        handleDigestResponse(sender, digest);
+    }
 
     public void            handleMembershipChange(Collection<Request> requests)  {}
     public void            handleViewChange(View new_view, Digest digest)        {}

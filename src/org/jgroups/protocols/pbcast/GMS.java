@@ -971,7 +971,7 @@ public class GMS extends Protocol implements DiagnosticsHandler.ProbeHandler {
                 Digest digest=(Digest)down_prot.down(new Event(Event.GET_DIGEST, local_addr));
                 if(digest != null) {
                     Message get_digest_rsp=new BytesMessage(msg.getSrc()).setFlag(DONT_BLOCK).setFlag(OOB, NO_FC)
-                      .putHeader(this.id, new GmsHeader(GmsHeader.GET_DIGEST_RSP))
+                      .putHeader(this.id, new GmsHeader(GmsHeader.GET_DIGEST_RSP).mergeId(hdr.merge_id))
                       .setArray(marshal(null, digest));
                     down_prot.down(get_digest_rsp);
                 }
@@ -982,7 +982,7 @@ public class GMS extends Protocol implements DiagnosticsHandler.ProbeHandler {
                 if(tuple == null)
                     return null;
                 Digest digest_rsp=tuple.val2();
-                impl.handleDigestResponse(msg.getSrc(), digest_rsp);
+                impl.handleDigestResponse(msg.getSrc(), digest_rsp, hdr.merge_id);
                 break;
 
             case GmsHeader.GET_CURRENT_VIEW:
