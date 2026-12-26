@@ -62,10 +62,8 @@ public class ExpiryCache<K> {
         long current_time=System.nanoTime();
         for(Map.Entry<K,Long> entry: map.entrySet()) {
             Long val=entry.getValue();
-            if(val == null || hasExpired(val, current_time)) {
-                map.remove(entry.getKey());
+            if(val != null && hasExpired(val, current_time) && map.remove(entry.getKey(), val))
                 removed++;
-            }
         }
         return removed;
     }

@@ -10,9 +10,9 @@ import java.util.concurrent.*;
  */
 public class AgeOutCache<K> {
     private final TimeScheduler              timer;
-    private long                             timeout;
-    private final ConcurrentMap<K,Future<?>> map=new ConcurrentHashMap<>();
-    private Handler<K>                       handler;
+    private volatile long                    timeout;
+    private final ConcurrentMap<K,Entry>     map=new ConcurrentHashMap<>();
+    private volatile Handler<K>              handler;
 
     public interface Handler<K> {
         void expired(K key);
@@ -46,28 +46,54 @@ public class AgeOutCache<K> {
     }
 
     public void add(final K key) {
-        Future<?> future=timer.schedule(new Runnable() {
-            public void run() {
-                if(handler != null) {
-                    try {
-                        handler.expired(key);
-                    }
-                    catch(Throwable t) {
-                    }
-                }
-                Future<?> tmp=map.remove(key);
-                if(tmp != null)
-                    tmp.cancel(true);
-            }
+        Entry entry=new Entry(key);
+        if(map.putIfAbsent(key, entry) != null)
+            return;
+        try {
+            Future<?> future=timer.schedule(entry, timeout, TimeUnit.MILLISECONDS, false);
+            entry.future=future;
+            if(future == null)
+                map.remove(key, entry);
+            else if(map.get(key) != entry && !future.isDone())
+                future.cancel(true);
+        }
+        catch(RuntimeException | Error ex) {
+            map.remove(key, entry);
+            throw ex;
+        }
+    }
 
-            public String toString() {
-                return "AgeOutCache (timeout=" + timeout +
-                  ", handler=" + (handler != null? handler.getClass().getSimpleName() : null) + ")";
+    private class Entry implements Runnable {
+        final K key;
+        volatile Future<?> future;
+
+        Entry(K key) {this.key=key;}
+
+        public void run() {
+            // Claim this specific registration before notifying the handler.
+            if(!map.remove(key, this))
+                return;
+            Handler<K> h=handler;
+            if(h != null) {
+                try {
+                    h.expired(key);
+                }
+                catch(Throwable t) {
+                }
             }
-        }, timeout, TimeUnit.MILLISECONDS, false); // this task never blocks
-        Future<?> result=map.putIfAbsent(key, future);
-        if(result != null)
-            future.cancel(true);
+        }
+
+        void cancel() {
+            Future<?> f=future;
+            if(f != null)
+                f.cancel(true);
+        }
+
+        public String toString() {
+            Handler<K> h=handler;
+            return "AgeOutCache (timeout=" + timeout +
+              ", handler=" + (h != null? h.getClass().getSimpleName() : null) + ")";
+        }
     }
 
     public boolean contains(K key) {
@@ -75,9 +101,9 @@ public class AgeOutCache<K> {
     }
 
     public void remove(K key) {
-        Future<?> future=map.remove(key);
-        if(future != null)
-            future.cancel(true);
+        Entry entry=map.remove(key);
+        if(entry != null)
+            entry.cancel();
     }
 
     public void removeAll(Collection<K> keys) {
@@ -86,9 +112,10 @@ public class AgeOutCache<K> {
     }
 
     public void clear() {
-        for(Future<?> future: map.values())
-            future.cancel(true);
-        map.clear();
+        for(Map.Entry<K,Entry> e: map.entrySet()) {
+            if(map.remove(e.getKey(), e.getValue()))
+                e.getValue().cancel();
+        }
     }
 
     public int size() {
@@ -97,7 +124,7 @@ public class AgeOutCache<K> {
 
     public String toString() {
         StringBuilder sb=new StringBuilder();
-        for(Map.Entry<K,Future<?>> entry: map.entrySet()) {
+        for(Map.Entry<K,Entry> entry: map.entrySet()) {
             sb.append(entry.getKey()).append(": ").append(entry.getValue()).append("\n");
         }
         return sb.toString();
