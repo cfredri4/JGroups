@@ -31,10 +31,12 @@ import java.util.NoSuchElementException;
  * <br/>
  * This class is not synchronized.
  * <br/>
- * Note that JGroups uses this class only for writing; for reading {@link MessageReader} is used.
+ * JGroups now uses {@link WriteBuffer} for writing and {@link MessageReader} for reading.
  * @author Bela Ban
  * @since  3.6.5
+ * @deprecated Use {@link WriteBuffer} for gathering writes and {@link MessageReader} for reading messages.
  */
+@Deprecated(since="5.6.0")
 public class Buffers implements Iterable<ByteBuffer> {
     protected final ByteBuffer[] bufs; // the buffers to be written or read
     protected short position;          // points to the next buffer in bufs to be read or written

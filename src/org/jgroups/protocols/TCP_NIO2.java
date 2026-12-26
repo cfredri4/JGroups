@@ -33,7 +33,9 @@ public class TCP_NIO2 extends BasicTCP {
       "dropped discovery requests or responses (sent unreliably, without retransmission).")
     protected int     max_send_buffers=10;
 
-    @Property(description="If true, a partial write will make a copy of the data so a buffer can be reused")
+    @Property(description="Deprecated; pending writes are always copied",
+      deprecatedMessage="ignored (pending writes are always copied)")
+    @Deprecated
     protected boolean copy_on_partial_write=true;
 
     @Property(description="Number of ms a reader thread on a given connection can be idle (not receiving any messages) " +
@@ -47,8 +49,12 @@ public class TCP_NIO2 extends BasicTCP {
     public int      getMaxSendBuffers() {return max_send_buffers;}
     public TCP_NIO2 setMaxSendBuffers(int m) {this.max_send_buffers=m; return this;}
 
-    public boolean  copyOnPartialWrite() {return copy_on_partial_write;}
-    public TCP_NIO2 copyOnPartialWrite(boolean c) {this.copy_on_partial_write=c; return this;}
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated
+    public boolean  copyOnPartialWrite() {return true;}
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated
+    public TCP_NIO2 copyOnPartialWrite(boolean c) {return this;}
 
     public long     getReaderIdleTime() {return reader_idle_time;}
     public TCP_NIO2 setReaderIdleTime(long r) {this.reader_idle_time=r; return this;}
@@ -118,7 +124,7 @@ public class TCP_NIO2 extends BasicTCP {
           .clientBindAddress(client_bind_addr).clientBindPort(client_bind_port).deferClientBinding(defer_client_bind_addr)
           .log(this.log).logDetails(log_details);
         server.maxSendBuffers(max_send_buffers).useDirectMemory(this.use_direct_memory).usePeerConnections(true);
-        server.copyOnPartialWrite(this.copy_on_partial_write).readerIdleTime(this.reader_idle_time)
+        server.readerIdleTime(this.reader_idle_time)
           .addConnectionListener(this);
 
         if(send_buf_size > 0)

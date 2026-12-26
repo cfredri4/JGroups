@@ -30,7 +30,8 @@ public abstract class NioBaseServer extends BaseServer {
     @ManagedAttribute(description="Number of times select() was called",type=AttributeType.SCALAR)
     protected int               num_selects;
 
-    protected boolean           copy_on_partial_write=true;
+    @Deprecated
+    protected boolean           copy_on_partial_write=true; // ignored
 
     protected long              reader_idle_time=20000;
 
@@ -47,22 +48,17 @@ public abstract class NioBaseServer extends BaseServer {
     public boolean        selectorOpen()                {return selector != null && selector.isOpen();}
     public boolean        acceptorRunning()             {return acceptor != null && acceptor.isAlive();}
     public int            numSelects()                  {return num_selects;}
-    public boolean        copyOnPartialWrite()          {return copy_on_partial_write;}
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated
+    public boolean        copyOnPartialWrite()          {return true;}
     public long           readerIdleTime()              {return reader_idle_time;}
     public NioBaseServer  readerIdleTime(long t)        {reader_idle_time=t; return this;}
     public boolean        useDirectMemory()             {return use_direct_memory;}
     public NioBaseServer  useDirectMemory(boolean b)    {this.use_direct_memory=b; return this;}
 
-    public NioBaseServer  copyOnPartialWrite(boolean b) {
-        this.copy_on_partial_write=b;
-        synchronized(this) {
-            for(Connection c: conns.values()) {
-                NioConnection conn=(NioConnection)c;
-                conn.copyOnPartialWrite(b);
-            }
-        }
-        return this;
-    }
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated
+    public NioBaseServer  copyOnPartialWrite(boolean b) {return this;}
 
     public synchronized int numPartialWrites() {
         int retval=0;
@@ -111,7 +107,7 @@ public abstract class NioBaseServer extends BaseServer {
 
     @Override
     protected NioConnection createConnection(Address dest) throws Exception {
-        return new NioConnection(dest, this).copyOnPartialWrite(copy_on_partial_write);
+        return new NioConnection(dest, this);
     }
 
     protected void handleAccept(SelectionKey key) throws Exception {

@@ -4,8 +4,8 @@ import org.jgroups.Address;
 import org.jgroups.Global;
 import org.jgroups.Version;
 import org.jgroups.annotations.GuardedBy;
-import org.jgroups.nio.Buffers;
 import org.jgroups.nio.MessageReader;
+import org.jgroups.nio.WriteBuffer;
 import org.jgroups.stack.IpAddress;
 import org.jgroups.util.ByteArrayDataOutputStream;
 import org.jgroups.util.ByteBufferInputStream;
@@ -34,9 +34,10 @@ import static java.nio.channels.SelectionKey.*;
 public class NioConnection extends Connection {
     protected final SocketChannel     channel;        // the channel to the peer
     protected SelectionKey            key;
-    protected final Buffers           send_buf;       // send messages via gathering writes
+    protected final WriteBuffer       send_buf;       // send messages via gathering writes
     protected final MessageReader     message_reader;
-    protected boolean                 copy_on_partial_write=true;
+    @Deprecated
+    protected boolean                 copy_on_partial_write=true; // ignored
     protected int                     partial_writes; // number of partial writes (write which did not write all bytes)
     protected int                     num_drops; // number of messages dropped due to insufficient capacity
     protected final PeerAddressReader peer_addr_reader;
@@ -51,7 +52,7 @@ public class NioConnection extends Connection {
         if(peer_addr == null)
             throw new IllegalArgumentException("Invalid parameter peer_addr="+ peer_addr);
         this.peer_addr=peer_addr;
-        send_buf=new Buffers(server.maxSendBuffers() *2); // space for actual bufs and length bufs!
+        send_buf=new WriteBuffer(server.maxSendBuffers() *2); // space for actual bufs and length bufs!
         channel=server.socketFactory().createSocketChannel("jgroups.nio.client");
         channel.configureBlocking(false);
         setSocketParameters(channel.socket());
@@ -66,7 +67,7 @@ public class NioConnection extends Connection {
         this.server=server;
         setSocketParameters(this.channel.socket());
         channel.configureBlocking(false);
-        send_buf=new Buffers(server.maxSendBuffers() *2); // space for actual bufs and length bufs!
+        send_buf=new WriteBuffer(server.maxSendBuffers() *2); // space for actual bufs and length bufs!
         if(!server.usePeerConnections())
             peer_addr=new IpAddress((InetSocketAddress)channel.getRemoteAddress());
         peer_addr_reader=new PeerAddressReader(server.useDirectMemory());
@@ -95,8 +96,12 @@ public class NioConnection extends Connection {
 
     public SelectionKey  key()                         {return key;}
     public NioConnection key(SelectionKey k)           {this.key=k; return this;}
-    public NioConnection copyOnPartialWrite(boolean b) {this.copy_on_partial_write=b; return this;}
-    public boolean       copyOnPartialWrite()          {return copy_on_partial_write;}
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated
+    public NioConnection copyOnPartialWrite(boolean b) {return this;}
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated
+    public boolean       copyOnPartialWrite()          {return true;}
     public int           numPartialWrites()            {return partial_writes;}
     public int           numDrops()                    {return num_drops;}
     public NioConnection reset()                       {num_drops=partial_writes=0; return this;}
@@ -254,9 +259,6 @@ public class NioConnection extends Connection {
                 clearSelectionKey(OP_WRITE);
             else {
                 registerSelectionKey(OP_WRITE);
-                // copy data on partial write as further writes might corrupt data (https://issues.redhat.com/browse/JGRP-1991)
-                if(copy_on_partial_write)
-                    send_buf.copy();
                 partial_writes++;
             }
         }
