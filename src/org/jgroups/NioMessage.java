@@ -77,7 +77,7 @@ public class NioMessage extends BaseMessage {
     public int               getLength()                {return buf != null? buf.remaining() : 0;}
 
     public byte[] getArray() {
-        return buf != null? (isDirect()?Util.bufferToArray(buf) : buf.array()) : null;
+        return buf != null? (buf.hasArray()? buf.array() : Util.bufferToArray(buf)) : null;
     }
 
     /**
@@ -93,8 +93,7 @@ public class NioMessage extends BaseMessage {
      * @param length The number of bytes
      */
     public NioMessage setArray(byte[] b, int offset, int length) {
-        if(b != null)
-            buf=createBuffer(b, offset, length);
+        buf=b != null? createBuffer(b, offset, length) : null;
         return this;
     }
 
@@ -105,8 +104,7 @@ public class NioMessage extends BaseMessage {
      * retransmit a changed byte[] buffer !
      */
     public NioMessage setArray(ByteArray b) {
-        if(b != null)
-            this.buf=createBuffer(b.array(), b.offset(), b.length());
+        this.buf=b != null? createBuffer(b.array(), b.offset(), b.length()) : null;
         return this;
     }
 
@@ -123,7 +121,7 @@ public class NioMessage extends BaseMessage {
         if(buf == null)
             return null;
         try {
-            return isFlagSet(Flag.SERIALIZED)? Util.objectFromByteBuffer(buf, loader) : (T)getArray();
+            return isFlagSet(Flag.SERIALIZED)? Util.objectFromByteBuffer(buf.duplicate(), loader) : (T)getArray();
         }
         catch(Exception ex) {
             throw new IllegalArgumentException(ex);
@@ -220,8 +218,10 @@ public class NioMessage extends BaseMessage {
     public void readPayload(DataInput in) throws IOException {
         use_direct_memory_for_allocations=in.readBoolean();
         int len=in.readInt();
-        if(len < 0)
+        if(len < 0) {
+            buf=null;
             return;
+        }
         // unfortunately, we cannot create a ByteBuffer and read directly into it from an input stream (no such API)
         byte[] tmp=new byte[len];
         in.readFully(tmp, 0, tmp.length);
