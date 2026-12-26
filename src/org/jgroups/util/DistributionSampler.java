@@ -14,7 +14,7 @@ import java.util.stream.Stream;
  */
 public class DistributionSampler {
     protected final Bucket[] buckets;
-    protected long           min_value=Integer.MAX_VALUE, max_value;
+    protected long           min_value=Long.MAX_VALUE, max_value;
     protected boolean        exception_on_missing_bucket=true;
 
     /**
@@ -88,26 +88,25 @@ public class DistributionSampler {
     }
 
     protected Bucket getBucket(long value) {
-        if(value < min_value || value > max_value) {
-            if(exception_on_missing_bucket)
-                throw new IllegalArgumentException(String.format("value %,d out of range (min: %,d max: %,d)",
-                                                                 value, min_value, max_value));
-            return null;
-        }
-        return binarySearch(0, buckets.length, value);
+        Bucket b=value < min_value || value > max_value? null : binarySearch(0, buckets.length, value);
+        if(b == null && exception_on_missing_bucket)
+            throw new IllegalArgumentException(String.format("value %,d out of range (min: %,d max: %,d)",
+                                                             value, min_value, max_value));
+        return b;
     }
 
     protected Bucket binarySearch(int from, int to, long value) {
-        int index=(from+to) / 2;
-        Bucket b=buckets[index];
-        if(value >= b.min && value <= b.max)
-            return b;
-        if(value > b.max) {
-            return binarySearch(index+1, to, value);
+        while(from < to) {
+            int index=from + (to-from) / 2;
+            Bucket b=buckets[index];
+            if(value >= b.min && value <= b.max)
+                return b;
+            if(value > b.max)
+                from=index+1;
+            else
+                to=index;
         }
-        else {
-            return binarySearch(from, index-1, value);
-        }
+        return null;
     }
 
     protected static long[] listToArray(List<Long> buckets) {
