@@ -460,13 +460,13 @@ public class DynamicBuffer<T> extends Buffer<T> {
 
     @Override
     public Stream<T> stream() {
-        Spliterator<T> sp=Spliterators.spliterator(iterator(), size(), 0);
+        Spliterator<T> sp=Spliterators.spliteratorUnknownSize(iterator(), 0);
         return StreamSupport.stream(sp, false);
     }
 
      @Override
      public Stream<T> stream(long from, long to) {
-         Spliterator<T> sp=Spliterators.spliterator(iterator(from, to), size(), 0);
+         Spliterator<T> sp=Spliterators.spliteratorUnknownSize(iterator(from, to), 0);
          return StreamSupport.stream(sp, false);
     }
 

@@ -269,13 +269,13 @@ public class FixedBuffer<T> extends Buffer<T> {
     /** Changes the size of the buffer. This method should NOT be used; it is only here to change config in perf tests
      * dynamically!! */
     public void changeCapacity(int new_capacity) {
-        if(new_capacity == buf.length)
-            return;
+        if(new_capacity < 1)
+            throw new IllegalArgumentException("incorrect capacity of " + new_capacity);
         lock.lock();
         try {
             if(new_capacity < buf.length)
                 decreaseCapacity(new_capacity);
-            else
+            else if(new_capacity > buf.length)
                 increaseCapacity(new_capacity);
         }
         finally {
@@ -338,7 +338,7 @@ public class FixedBuffer<T> extends Buffer<T> {
     }
 
     /**
-     * Returns an iterator over the elements of the ring buffer in the range [LOW+1 .. HIGH]
+     * Returns an iterator over the elements of the ring buffer in the range [HD+1 .. HIGH]
      *
      * @return FixedBufferIterator
      * @throws NoSuchElementException is HD is moved forward during the iteration
@@ -349,18 +349,24 @@ public class FixedBuffer<T> extends Buffer<T> {
 
     @Override
     public Iterator<T> iterator(long from, long to) {
-        return new FixedBufferIterator(buf);
+        lock.lock();
+        try {
+            return new FixedBufferIterator(buf, Math.max(from, low+1), Math.min(to, high));
+        }
+        finally {
+            lock.unlock();
+        }
     }
 
     @Override
     public Stream<T> stream() {
-        Spliterator<T> sp=Spliterators.spliterator(iterator(), size(), 0);
+        Spliterator<T> sp=Spliterators.spliteratorUnknownSize(iterator(), 0);
         return StreamSupport.stream(sp, false);
     }
 
     @Override
     public Stream<T> stream(long from, long to) {
-        Spliterator<T> sp=Spliterators.spliterator(iterator(), size(), 0);
+        Spliterator<T> sp=Spliterators.spliteratorUnknownSize(iterator(from, to), 0);
         return StreamSupport.stream(sp, false);
     }
 
@@ -393,45 +399,62 @@ public class FixedBuffer<T> extends Buffer<T> {
 
     @GuardedBy("lock")
     protected void increaseCapacity(int new_cap) {
-        T[] tmp=(T[])new Object[new_cap];
-        System.arraycopy(buf, 0, tmp, 0, buf.length);
-        this.buf=tmp;
+        resize(new_cap);
+        buffer_full.signalAll();
     }
 
     @GuardedBy("lock")
     protected void decreaseCapacity(int new_cap) {
-        if(size > new_cap)
-            throw new IllegalStateException(String.format("size (%d) is > new capacity (%d)", size, new_cap));
+        resize(new_cap);
+    }
 
-        List<Tuple<Long,T>> list=new ArrayList<>(size);
-        Visitor<T> v=(seqno,el) -> list.add(new Tuple<>(seqno, el));
-        forEach(v, false);
-        this.buf=(T[])new Object[new_cap];
-        list.forEach(t -> add(t.val1(), t.val2()));
-        size=computeSize();
+    @GuardedBy("lock")
+    protected void resize(int new_cap) {
+        long distance=high - low;
+        if(distance > new_cap)
+            throw new IllegalStateException(String.format("buffer span (%d) is > new capacity (%d)", distance, new_cap));
+        T[] tmp=(T[])new Object[new_cap];
+        for(long i=1; i <= distance; i++) {
+            long seqno=low + i;
+            int new_index=(int)((seqno-offset-1) % new_cap);
+            tmp[new_index]=buf[index(seqno)];
+        }
+        buf=tmp;
     }
 
 
     protected class FixedBufferIterator implements Iterator<T> {
         protected final T[] buffer;
-        protected long      current=hd+1;
+        protected long      current;
+        protected final long to;
+        protected final boolean skip_delivered;
 
         public FixedBufferIterator(T[] buffer) {
+            this(buffer, hd+1, high, true);
+        }
+
+        public FixedBufferIterator(T[] buffer, long from, long to) {
+            this(buffer, from, to, false);
+        }
+
+        protected FixedBufferIterator(T[] buffer, long from, long to, boolean skip_delivered) {
             this.buffer=buffer;
+            this.current=from;
+            this.to=to;
+            this.skip_delivered=skip_delivered;
         }
 
         public boolean hasNext() {
-            //    return current <= high;
-            return high - current >= 0;
+            long last=skip_delivered? hd : low;
+            if(last - current >= 0)
+                current=last+1;
+            return high - current >= 0 && (skip_delivered || to - current >= 0);
         }
 
         public T next() {
             if(!hasNext())
                 throw new NoSuchElementException();
-            // if(current <= low)
-            if(hd - current >= 0)
-                current=hd+1;
-            return buffer[index(current++)];
+            return buffer[(int)((current++-offset-1) % buffer.length)];
         }
 
         public void remove() {}
