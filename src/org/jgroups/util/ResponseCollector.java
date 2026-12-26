@@ -60,7 +60,7 @@ public class ResponseCollector<T> {
             return;
         lock.lock();
         try {
-            if(responses.remove(member) != null)
+            if(responses.keySet().remove(member))
                 cond.signal(true);
         }
         finally {
@@ -129,16 +129,35 @@ public class ResponseCollector<T> {
 
     /** Returns a list of members which didn't send a valid response */
     public List<Address> getMissing() {
-        return responses.entrySet().stream().filter(entry -> entry.getValue() == null).map(Map.Entry::getKey).collect(Collectors.toList());
+        lock.lock();
+        try {
+            return responses.entrySet().stream().filter(entry -> entry.getValue() == null).map(Map.Entry::getKey).collect(Collectors.toList());
+        }
+        finally {
+            lock.unlock();
+        }
     }
 
     public List<Address> getValidResults() {
-        return responses.entrySet().stream().filter(entry -> entry.getValue() != null).map(Map.Entry::getKey).collect(Collectors.toList());
+        lock.lock();
+        try {
+            return responses.entrySet().stream().filter(entry -> entry.getValue() != null).map(Map.Entry::getKey).collect(Collectors.toList());
+        }
+        finally {
+            lock.unlock();
+        }
     }
 
 
+    /** Returns a snapshot of the collected responses, including members whose responses are still missing. */
     public Map<Address,T> getResults() {
-        return responses;
+        lock.lock();
+        try {
+            return new HashMap<>(responses);
+        }
+        finally {
+            lock.unlock();
+        }
     }
 
     public int size() {
@@ -201,7 +220,13 @@ public class ResponseCollector<T> {
 
 
     public String toString() {
-        return String.format("%s, complete=%s", responses, hasAllResponses());
+        lock.lock();
+        try {
+            return String.format("%s, complete=%s", responses, hasAllResponses());
+        }
+        finally {
+            lock.unlock();
+        }
     }
 
 

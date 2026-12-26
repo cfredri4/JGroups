@@ -639,21 +639,21 @@ public class Merger {
             return gotAllResponses;
         }
 
-        /** Removed rejected merge requests from merge_rsps and coords. This method has a lock on merge_rsps */
+        /** Removes rejected merge requests from merge_rsps and coords */
         protected void removeRejectedMergeRequests(Collection<Address> coords) {
-            int num_removed=0;
-            for(Iterator<Map.Entry<Address,MergeData>> it=merge_rsps.getResults().entrySet().iterator(); it.hasNext();) {
-                Map.Entry<Address,MergeData> entry=it.next();
+            List<Address> rejected=new ArrayList<>();
+            for(Map.Entry<Address,MergeData> entry: merge_rsps.getResults().entrySet()) {
                 MergeData data=entry.getValue();
-                if(data.merge_rejected) {
+                if(data != null && data.merge_rejected) {
                     if(data.getSender() != null)
                         coords.remove(data.getSender());
-                    it.remove();
-                    num_removed++;
+                    rejected.add(entry.getKey());
                 }
             }
-            if(num_removed > 0)
-                log.trace("%s: removed %d rejected merge responses", gms.getAddress(), num_removed);
+            if(!rejected.isEmpty()) {
+                merge_rsps.remove(rejected);
+                log.trace("%s: removed %d rejected merge responses", gms.getAddress(), rejected.size());
+            }
         }
 
         /**
