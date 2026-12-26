@@ -488,6 +488,12 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
             Entry entry=local_addr != null? send_table.get(local_addr) : null;
             if(entry != null)
                 handleBatchFromSelf(batch, entry);
+            else {
+                // Drop only messages handled by this protocol, not unrelated messages in the batch.
+                batch.removeIf(m -> m != null && !m.isFlagSet(NO_RELIABILITY) && m.getHeader(id) != null, true);
+                if(!batch.isEmpty())
+                    up_prot.up(batch);
+            }
             return;
         }
 
@@ -543,6 +549,8 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
                     log.trace("%s: cached %s#%d", local_addr, sender, tuple.getVal1());
                 }
             }
+            if(!batch.isEmpty())
+                up_prot.up(batch);
             return;
         }
         boolean added_queued_msgs=false;
