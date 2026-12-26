@@ -47,6 +47,12 @@ public class FragmentedMessage extends BytesMessage { // we need the superclass'
     }
 
     public void writePayload(DataOutput out) throws IOException {
+        if(original_msg == null) { // a fragment received from the network
+            out.writeInt(length);
+            if(length > 0)
+                out.write(array, offset, length);
+            return;
+        }
         // don't fail silently (pos would be -1) if wrong type but throw an exception!
         BaseDataOutputStream bos=(BaseDataOutputStream)out;
         int size_pos=bos != null? bos.position() : -1;
@@ -68,6 +74,9 @@ public class FragmentedMessage extends BytesMessage { // we need the superclass'
     }
 
     public void readPayload(DataInput in) throws IOException {
+        original_msg=null;
+        offset=0;
+        array=null;
         this.length=in.readInt();
         if(this.length > 0) {
             this.array=new byte[this.length];
