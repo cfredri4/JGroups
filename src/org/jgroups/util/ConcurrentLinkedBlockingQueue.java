@@ -78,6 +78,7 @@ public class ConcurrentLinkedBlockingQueue<T> extends ConcurrentLinkedQueue<T> i
 
     @Override
     public boolean offer(T t) {
+        Objects.requireNonNull(t);
         int old_size=size.getAndUpdate(INCR);
         if(old_size < capacity) {
             boolean rc=super.offer(t);
@@ -95,8 +96,8 @@ public class ConcurrentLinkedBlockingQueue<T> extends ConcurrentLinkedQueue<T> i
 
     @Override
     public void clear() {
-        super.clear();
-        size.set(super.size());
+        while(poll() != null) {
+        }
     }
 
     @Override
