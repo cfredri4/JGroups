@@ -420,7 +420,7 @@ public class MERGE3 extends Protocol {
         }
 
         public long nextInterval() {
-            return Math.max(min_interval, Util.random(max_interval) + max_interval/2);
+            return min_interval == max_interval? min_interval : min_interval + Util.random(max_interval-min_interval);
         }
 
         public String toString() {
