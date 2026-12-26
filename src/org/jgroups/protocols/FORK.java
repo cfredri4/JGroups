@@ -236,7 +236,7 @@ public class FORK extends Protocol {
                 int len=input.readInt();
                 if(len > 0) {
                     byte[] data=new byte[len];
-                    in.read(data, 0, len);
+                    input.readFully(data);
                     ByteArrayInputStream tmp=new ByteArrayInputStream(data, 0, len);
                     if(stack_name == null && ch_name == null)
                         up_prot.up(new Event(Event.STATE_TRANSFER_INPUTSTREAM, tmp));
