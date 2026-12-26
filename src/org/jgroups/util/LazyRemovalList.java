@@ -48,8 +48,16 @@ public class LazyRemovalList<T> {
         this.max_age=TimeUnit.NANOSECONDS.convert(max_age, TimeUnit.MILLISECONDS);
     }
 
-    public boolean add(T val) {
-        boolean rc=list.add(new Entry<>(Objects.requireNonNull(val)));
+    public synchronized boolean add(T val) {
+        Objects.requireNonNull(val);
+        for(Entry<T> e: list) {
+            if(e.removable && e.val.equals(val)) {
+                e.removable(false);
+                checkMaxSizeExceeded();
+                return true;
+            }
+        }
+        boolean rc=list.add(new Entry<>(val));
         if(rc)
             checkMaxSizeExceeded();
         return rc;
@@ -74,19 +82,19 @@ public class LazyRemovalList<T> {
         }
     }
 
-    public void remove(T val) {
+    public synchronized void remove(T val) {
         if(val == null)
             return;
         for(Iterator<Entry<T>> it=list.iterator(); it.hasNext();) {
             Entry<T> e=it.next();
-            if(e.val.equals(val)) {
+            if(!e.removable && e.val.equals(val)) {
                 e.removable(true);
                 break;
             }
         }
     }
 
-    public void clear(boolean force) {
+    public synchronized void clear(boolean force) {
         if(force)
             list.clear();
         else
@@ -126,7 +134,7 @@ public class LazyRemovalList<T> {
      * Removes elements marked as removable
      * @param force If set to true, all elements marked as 'removable' will get removed, regardless of expiration
      */
-    public void removeMarkedElements(boolean force) {
+    public synchronized void removeMarkedElements(boolean force) {
         long curr_time=System.nanoTime();
         list.removeIf(e -> e.removable && (force || (curr_time - e.timestamp) >= max_age));
     }
@@ -140,7 +148,7 @@ public class LazyRemovalList<T> {
     public static class Entry<T> {
         protected final T    val;
         protected long       timestamp=System.nanoTime();
-        protected boolean    removable=false;
+        protected volatile boolean removable=false;
 
         public Entry(T val) {
             this.val=val;
@@ -151,8 +159,8 @@ public class LazyRemovalList<T> {
         }
         public Entry<T> removable(boolean flag) {
             if(this.removable != flag) {
-                this.removable=flag;
                 timestamp=System.nanoTime();
+                this.removable=flag;
             }
             return this;
         }
