@@ -722,11 +722,21 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
 
     public void removeSendConnection(Address mbr) {
         SenderEntry entry=send_table.remove(mbr);
-        if(entry != null) {
-            entry.state(State.CLOSED);
-            if(members.contains(mbr))
-                sendClose(mbr, entry.connId());
-        }
+        if(entry != null)
+            closeRemovedSendConnection(mbr, entry);
+    }
+
+    protected boolean removeSendConnection(Address mbr, SenderEntry entry) {
+        if(!send_table.remove(mbr, entry))
+            return false;
+        closeRemovedSendConnection(mbr, entry);
+        return true;
+    }
+
+    protected void closeRemovedSendConnection(Address mbr, SenderEntry entry) {
+        entry.state(State.CLOSED);
+        if(members.contains(mbr))
+            sendClose(mbr, entry.connId());
     }
 
     public void removeReceiveConnection(Address mbr) {
@@ -734,6 +744,14 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
         ReceiverEntry entry=recv_table.remove(mbr);
         if(entry != null)
             entry.state(State.CLOSED);
+    }
+
+    protected boolean removeReceiveConnection(Address mbr, ReceiverEntry entry) {
+        sendPendingAcks();
+        if(!recv_table.remove(mbr, entry))
+            return false;
+        entry.state(State.CLOSED);
+        return true;
     }
 
     /**
@@ -1261,10 +1279,10 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
             if(val.state() != State.OPEN) // only look at open connections
                 continue;
             long age=val.age();
-            if(age >= conn_expiry_timeout) {
+            if(age >= conn_expiry_timeout && send_table.get(entry.getKey()) == val) {
                 log.debug("%s: closing expired connection for %s (%d ms old) in send_table",
                           local_addr, entry.getKey(), age);
-                closeSendConnection(entry.getKey());
+                val.state(State.CLOSING);
             }
         }
 
@@ -1274,10 +1292,10 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
             if(val.state() != State.OPEN) // only look at open connections
                 continue;
             long age=val.age();
-            if(age >= conn_expiry_timeout) {
+            if(age >= conn_expiry_timeout && recv_table.get(entry.getKey()) == val) {
                 log.debug("%s: closing expired connection for %s (%d ms old) in recv_table",
                           local_addr, entry.getKey(), age);
-                closeReceiveConnection(entry.getKey());
+                val.state(State.CLOSING);
             }
         }
     }
@@ -1295,8 +1313,8 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
             if(age >= conn_close_timeout) {
                 log.debug("%s: removing expired connection for %s (%d ms old) from send_table",
                           local_addr, entry.getKey(), age);
-                removeSendConnection(entry.getKey());
-                num_removed++;
+                if(removeSendConnection(entry.getKey(), val))
+                    num_removed++;
             }
         }
 
@@ -1309,8 +1327,8 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
             if(age >= conn_close_timeout) {
                 log.debug("%s: removing expired connection for %s (%d ms old) from recv_table",
                           local_addr, entry.getKey(), age);
-                removeReceiveConnection(entry.getKey());
-                num_removed++;
+                if(removeReceiveConnection(entry.getKey(), val))
+                    num_removed++;
             }
         }
         return num_removed;
@@ -1331,8 +1349,8 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
                 if(val.state() != State.OPEN) { // only look at closing or closed connections
                     log.debug("%s: removing connection for %s (%d ms old, state=%s) from send_table",
                               local_addr, entry.getKey(), val.age(), val.state());
-                    removeSendConnection(entry.getKey());
-                    num_removed++;
+                    if(removeSendConnection(entry.getKey(), val))
+                        num_removed++;
                 }
             }
         }
@@ -1342,8 +1360,8 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
                 if(val.state() != State.OPEN) { // only look at closing or closed connections
                     log.debug("%s: removing expired connection for %s (%d ms old, state=%s) from recv_table",
                               local_addr, entry.getKey(), val.age(), val.state());
-                    removeReceiveConnection(entry.getKey());
-                    num_removed++;
+                    if(removeReceiveConnection(entry.getKey(), val))
+                        num_removed++;
                 }
             }
         }
