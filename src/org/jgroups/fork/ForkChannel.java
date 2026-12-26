@@ -108,6 +108,8 @@ public class ForkChannel extends JChannel implements ChannelListener {
     }
 
     @Override public void channelConnected(JChannel channel) {
+        if(!isRegistered())
+            return;
         copyFields();
         if(local_addr == null) return;
         if(up_handler != null)
@@ -115,11 +117,17 @@ public class ForkChannel extends JChannel implements ChannelListener {
     }
 
     @Override public void channelDisconnected(JChannel channel) {
-        copyFields();
+        if(isRegistered())
+            copyFields();
     }
 
     @Override public void channelClosed(JChannel channel) {
-        copyFields();
+        if(isRegistered())
+            copyFields();
+    }
+
+    protected boolean isRegistered() {
+        return state != State.CLOSED && ((ForkProtocolStack)prot_stack).get(fork_channel_id) == this;
     }
 
     /**
@@ -143,8 +151,12 @@ public class ForkChannel extends JChannel implements ChannelListener {
         this.main_channel.addChannelListener(this);
         copyFields();
         JChannel existing_ch=((ForkProtocolStack)prot_stack).putIfAbsent(fork_channel_id,this);
-        if(existing_ch != null && existing_ch != this)
+        if(existing_ch != null && existing_ch != this) {
+            main_channel.removeChannelListener(this);
+            nullFields();
+            state=State.OPEN;
             throw new IllegalArgumentException("fork-channel with id=" + fork_channel_id + " is already present");
+        }
         setLocalAddress(local_addr);
 
         prot_stack.startStack();
@@ -176,7 +188,8 @@ public class ForkChannel extends JChannel implements ChannelListener {
             return this;
         prot_stack.down(new Event(Event.DISCONNECT, local_addr)); // will be discarded by ForkProtocol
         prot_stack.stopStack(cluster_name);
-        ((ForkProtocolStack)prot_stack).remove(fork_channel_id);
+        ((ForkProtocolStack)prot_stack).remove(fork_channel_id, this);
+        main_channel.removeChannelListener(this);
         nullFields();
         state=State.OPEN;
         notifyChannelDisconnected(this);
@@ -187,7 +200,8 @@ public class ForkChannel extends JChannel implements ChannelListener {
      * a closed fork-channel can be connected again: this means re-attaching the fork-channel to the main-channel*/
     @Override
     public void close() {
-        ((ForkProtocolStack)prot_stack).remove(fork_channel_id);
+        main_channel.removeChannelListener(this);
+        ((ForkProtocolStack)prot_stack).remove(fork_channel_id, this);
         if(state == State.CLOSED)
             return;
         disconnect();  // leave cluster if connected

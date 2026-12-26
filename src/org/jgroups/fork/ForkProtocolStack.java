@@ -45,6 +45,7 @@ public class ForkProtocolStack extends ProtocolStack {
     public JChannel                       get(String fork_channel_id)         {return fork_channels.get(fork_channel_id);}
     public JChannel                       putIfAbsent(String id, JChannel fc) {return fork_channels.putIfAbsent(id, fc);}
     public void                           remove(String fork_channel_id)      {fork_channels.remove(fork_channel_id);}
+    public boolean                        remove(String id, JChannel fc)     {return fork_channels.remove(id, fc);}
     public synchronized int               getInits()                          {return inits;}
     public synchronized int               getConnects()                       {return connects;}
     public void                           setUnknownForkHandler(UnknownForkHandler ufh) {unknownForkHandler=ufh;}
