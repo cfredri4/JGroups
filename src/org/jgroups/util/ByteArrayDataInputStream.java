@@ -95,6 +95,8 @@ public class ByteArrayDataInputStream extends InputStream implements DataInput {
         if(off < 0 || len < 0 || len > b.length - off)
             throw new IndexOutOfBoundsException();
 
+        if(len == 0)
+            return 0;
         if(pos >= limit)
             return -1;
 
@@ -351,7 +353,7 @@ public class ByteArrayDataInputStream extends InputStream implements DataInput {
     }
 
     protected int checkBounds(int pos) {
-        if(pos < 0 || pos >= limit)
+        if(pos < 0 || pos > limit)
             throw new IndexOutOfBoundsException("pos=" + pos + ", limit=" + limit);
         return pos;
     }

@@ -83,6 +83,8 @@ public class BlockingInputStream extends InputStream {
 
     public int read(byte[] b, int off, int len) throws IOException {
         sanityCheck(b, off, len);
+        if(len == 0)
+            return 0;
 
         int bytes_read=0;
         int bytes_to_be_read=Math.min(b.length, len);
@@ -250,9 +252,9 @@ public class BlockingInputStream extends InputStream {
     /** Verifies that length doesn't exceed a buffer's length */
     protected static void sanityCheck(byte[] buf, int offset, int length) {
         if(buf == null) throw new NullPointerException("buffer is null");
-        if(offset + length > buf.length)
-            throw new ArrayIndexOutOfBoundsException("length (" + length + ") + offset (" + offset +
-                                                       ") > buf.length (" + buf.length + ")");
+        if(offset < 0 || length < 0 || offset > buf.length - length)
+            throw new ArrayIndexOutOfBoundsException("invalid offset (" + offset + ") or length (" + length +
+                                                       ") for buffer of length " + buf.length);
     }
 
 

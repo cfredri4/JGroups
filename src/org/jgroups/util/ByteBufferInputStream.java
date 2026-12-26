@@ -37,14 +37,14 @@ public class ByteBufferInputStream extends InputStream implements DataInput {
 
     @Override
     public int skipBytes(int n) throws IOException {
-        int skip=Math.min(n, buf.limit() - buf.position());
+        int skip=Math.min(Math.max(0, n), buf.remaining());
         buf.position(buf.position() + skip);
         return skip;
     }
 
     @Override
     public boolean readBoolean() throws IOException {
-        return readByte() == 1;
+        return readByte() != 0;
     }
 
     @Override
