@@ -43,8 +43,14 @@ public class Responses implements Iterable<PingData> {
     }
 
     public Responses callback(Consumer<PingData> c) {
-        callback=c;
-        return this;
+        lock.lock();
+        try {
+            callback=c;
+            return this;
+        }
+        finally {
+            lock.unlock();
+        }
     }
 
     public boolean isDone() {
@@ -60,6 +66,7 @@ public class Responses implements Iterable<PingData> {
     public Responses clear() {
         lock.lock();
         try {
+            Arrays.fill(ping_rsps, 0, index, null);
             index=0;
             return _done();
         }
@@ -108,12 +115,7 @@ public class Responses implements Iterable<PingData> {
     }
 
     public boolean containsResponseFrom(Address mbr) {
-        if(mbr == null) return false;
-        for(int i=0; i < index; i++) {
-            if(ping_rsps[i] != null && mbr.equals(ping_rsps[i].getAddress()))
-                return true;
-        }
-        return false;
+        return findResponseFrom(mbr) != null;
     }
 
     public boolean isCoord(Address addr) {
@@ -123,11 +125,17 @@ public class Responses implements Iterable<PingData> {
 
     public PingData findResponseFrom(Address mbr) {
         if(mbr == null) return null;
-        for(int i=0; i < index; i++) {
-            if(ping_rsps[i] != null && mbr.equals(ping_rsps[i].getAddress()))
-                return ping_rsps[i];
+        lock.lock();
+        try {
+            for(int i=0; i < index; i++) {
+                if(ping_rsps[i] != null && mbr.equals(ping_rsps[i].getAddress()))
+                    return ping_rsps[i];
+            }
+            return null;
         }
-        return null;
+        finally {
+            lock.unlock();
+        }
     }
 
 
@@ -138,14 +146,18 @@ public class Responses implements Iterable<PingData> {
     public Iterator<PingData> iterator() {
         lock.lock();
         try {
-            return new PingDataIterator(ping_rsps, index);
+            return new PingDataIterator(Arrays.copyOf(ping_rsps, index), index);
         }
         finally {
             lock.unlock();
         }
     }
 
-    public int     size()    {return index;}
+    public int size() {
+        lock.lock();
+        try {return index;} finally {lock.unlock();}
+    }
+
     public boolean isEmpty() {return size() == 0;}
 
     public String toString() {

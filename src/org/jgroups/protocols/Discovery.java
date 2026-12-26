@@ -102,7 +102,7 @@ public abstract class Discovery extends Protocol {
     protected String                     cluster_name;
     protected TP                         transport;
     protected final Map<Long,Responses>  ping_responses=new HashMap<>();
-    protected final List<Future<?>>      discovery_req_futures=new ArrayList<>();
+    protected final Map<Responses,List<Future<?>>> discovery_req_futures=new IdentityHashMap<>();
     @ManagedAttribute(description="Whether the transport supports multicasting")
     protected boolean                    transport_supports_multicasting=true;
     @ManagedAttribute(description="True if sending a message can block at the transport level")
@@ -238,7 +238,10 @@ public abstract class Discovery extends Protocol {
                 for(long i=0,delay=interval; i < num_reqs_to_send; i++,delay+=interval) {
                     Future<?> future=timer.schedule(find_method, delay, TimeUnit.MILLISECONDS);
                     synchronized(this.discovery_req_futures) {
-                        this.discovery_req_futures.add(future);
+                        if(rsps.isDone())
+                            future.cancel(true);
+                        else
+                            this.discovery_req_futures.computeIfAbsent(rsps, r -> new ArrayList<>()).add(future);
                     }
                     num_discovery_requests++;
                 }
@@ -572,7 +575,7 @@ public abstract class Discovery extends Protocol {
                 if(rsps.isDone() || TimeUnit.MILLISECONDS.convert(System.nanoTime() - timestamp, TimeUnit.NANOSECONDS) > discovery_rsp_expiry_time) {
                     it.remove();
                     rsps.done();
-                    clearRequestFutures();
+                    clearRequestFutures(rsps);
                 }
             }
         }
@@ -589,7 +592,7 @@ public abstract class Discovery extends Protocol {
                 if(rsps.isDone() || TimeUnit.MILLISECONDS.convert(System.nanoTime() - timestamp, TimeUnit.NANOSECONDS) > discovery_rsp_expiry_time) {
                     it.remove();
                     rsps.done();
-                    clearRequestFutures();
+                    clearRequestFutures(rsps);
                 }
             }
         }
@@ -608,8 +611,16 @@ public abstract class Discovery extends Protocol {
 
     protected void clearRequestFutures() {
         synchronized(this.discovery_req_futures) {
-            discovery_req_futures.forEach(f -> f.cancel(true));
+            discovery_req_futures.values().forEach(list -> list.forEach(f -> f.cancel(true)));
             discovery_req_futures.clear();
+        }
+    }
+
+    protected void clearRequestFutures(Responses rsps) {
+        synchronized(this.discovery_req_futures) {
+            List<Future<?>> futures=discovery_req_futures.remove(rsps);
+            if(futures != null)
+                futures.forEach(f -> f.cancel(true));
         }
     }
 
