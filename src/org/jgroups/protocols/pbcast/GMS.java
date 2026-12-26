@@ -1,6 +1,7 @@
 package org.jgroups.protocols.pbcast;
 
 import org.jgroups.*;
+import org.jgroups.annotations.GuardedBy;
 import org.jgroups.annotations.MBean;
 import org.jgroups.annotations.ManagedAttribute;
 import org.jgroups.annotations.ManagedOperation;
@@ -142,6 +143,8 @@ public class GMS extends Protocol implements DiagnosticsHandler.ProbeHandler {
 
     /** To collect VIEW_ACKs from all members */
     protected final AckCollector        ack_collector=new AckCollector();
+    @GuardedBy("ack_collector")
+    protected ViewId                    ack_view_id;
 
     // Has this coord sent its first view since becoming coord ? Used to send a full- or delta- view */
     protected boolean                   first_view_sent;
@@ -539,8 +542,11 @@ public class GMS extends Protocol implements DiagnosticsHandler.ProbeHandler {
         if(new_view instanceof MergeView) // https://issues.redhat.com/browse/JGRP-1484
             view_change_msg.setFlag(NO_TOTAL_ORDER);
 
-        ack_collector.reset(expected_acks, local_addr) // exclude self, as we'll install the view locally
-          .suspect(suspected_mbrs.getMembers()); // exclude cached suspects (https://issues.redhat.com/browse/JGRP-2556)
+        synchronized(ack_collector) {
+            ack_view_id=full_view.getViewId();
+            ack_collector.reset(expected_acks, local_addr) // exclude self, as we'll install the view locally
+              .suspect(suspected_mbrs.getMembers()); // exclude cached suspects (https://issues.redhat.com/browse/JGRP-2556)
+        }
         long start=System.nanoTime();
         impl.handleViewChange(full_view, digest); // install the view locally first
         log.trace("%s: mcasting view %s", local_addr, new_view);
@@ -911,18 +917,22 @@ public class GMS extends Protocol implements DiagnosticsHandler.ProbeHandler {
                 }
                 Address coord=msg.getSrc();
                 if(!new_view.containsMember(coord)) {
-                    sendViewAck(coord); // we need to send the ack first, otherwise the connection is removed
+                    sendViewAck(coord, new_view.getViewId()); // we need to send the ack first, otherwise the connection is removed
                     impl.handleViewChange(new_view, tuple.val2());
                 }
                 else {
                     impl.handleViewChange(new_view, tuple.val2());
-                    sendViewAck(coord); // send VIEW_ACK to sender of view
+                    sendViewAck(coord, new_view.getViewId()); // send VIEW_ACK to sender of view
                 }
                 break;
 
             case GmsHeader.VIEW_ACK:
-                Address sender=msg.getSrc();
-                ack_collector.ack(sender);
+                ViewId ack_id=msg.hasPayload()? readViewId(msg.getArray(), msg.getOffset(), msg.getLength()) : null;
+                synchronized(ack_collector) {
+                    // Older members send empty ACKs. Keep accepting them during rolling upgrades.
+                    if(!msg.hasPayload() || ack_id != null && ack_id.equals(ack_view_id))
+                        ack_collector.ack(msg.getSrc());
+                }
                 return null; // don't pass further up
 
             case GmsHeader.MERGE_REQ:
@@ -1014,8 +1024,12 @@ public class GMS extends Protocol implements DiagnosticsHandler.ProbeHandler {
 
 
     protected void sendViewAck(Address dest) {
-        Message view_ack=new EmptyMessage(dest).setFlag(DONT_BLOCK).setFlag(OOB, NO_FC)
-          .putHeader(this.id, new GmsHeader(GmsHeader.VIEW_ACK));
+        sendViewAck(dest, view != null? view.getViewId() : null);
+    }
+
+    protected void sendViewAck(Address dest, ViewId view_id) {
+        Message view_ack=view_id == null? new EmptyMessage(dest) : new BytesMessage(dest).setArray(marshal(view_id));
+        view_ack.setFlag(DONT_BLOCK).setFlag(OOB, NO_FC).putHeader(this.id, new GmsHeader(GmsHeader.VIEW_ACK));
         down_prot.down(view_ack);
     }
 
