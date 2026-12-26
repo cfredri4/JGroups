@@ -83,7 +83,7 @@ public class DefaultDNSResolver implements DNSResolver {
                             String srcDNSRecord = matcher.group(2);
                             // The implementation here is not optimal but it's easy to read. SRV discovery will be performed
                             // extremely rarely, only when a fine grained discovery using ports is needed (ie: when using containers).
-                            addresses.addAll(resolveAEntries(srcDNSRecord, srcPort));
+                            addresses.addAll(resolveSRVTarget(srcDNSRecord, srcPort));
                         }
                     } catch (Exception e) {
                         log.trace("non critical DNS resolution error", e);
@@ -97,7 +97,15 @@ public class DefaultDNSResolver implements DNSResolver {
         return addresses;
     }
 
+    protected List<Address> resolveSRVTarget(String dnsQuery, String srcPort) {
+        return resolveAEntries(dnsQuery, srcPort);
+    }
+
     protected List<Address> resolveAAAAEntries(String dnsQuery) {
+        return resolveAAAAEntries(dnsQuery, 0);
+    }
+
+    protected List<Address> resolveAAAAEntries(String dnsQuery, int port) {
         List<Address> addresses = new ArrayList<>();
         try {
             Attributes attributes = dnsContext.getAttributes(dnsQuery, new String[] { DNSRecordType.AAAA.toString() });
@@ -106,7 +114,7 @@ public class DefaultDNSResolver implements DNSResolver {
                 while (namingEnumeration.hasMoreElements()) {
                     try {
                         String address = namingEnumeration.nextElement().toString();
-                        addresses.add(new IpAddress(address, 0));
+                        addresses.add(new IpAddress(address, port));
                     } catch (Exception e) {
                         log.trace("non critical DNS resolution error", e);
                     }

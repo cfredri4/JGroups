@@ -26,6 +26,13 @@ public class AddressedDNSResolver extends DefaultDNSResolver {
     }
 
     @Override
+    protected List<Address> resolveSRVTarget(String dnsQuery, String srcPort) {
+        List<Address> addresses = resolveAEntries(dnsQuery, srcPort);
+        addresses.addAll(resolveAAAAEntries(dnsQuery, Integer.parseInt(srcPort)));
+        return addresses;
+    }
+
+    @Override
     protected List<Address> resolveAEntries(String dnsQuery, String srcPort) {
         List<Address> addresses = new ArrayList<>();
         try {
