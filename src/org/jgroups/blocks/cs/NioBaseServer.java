@@ -32,7 +32,8 @@ public abstract class NioBaseServer extends BaseServer {
 
     protected boolean           copy_on_partial_write=true;
 
-    protected long              reader_idle_time=20000;
+    @Deprecated
+    protected long              reader_idle_time=20000; // ignored
 
     protected boolean           use_direct_memory=true;
 
@@ -48,7 +49,11 @@ public abstract class NioBaseServer extends BaseServer {
     public boolean        acceptorRunning()             {return acceptor != null && acceptor.isAlive();}
     public int            numSelects()                  {return num_selects;}
     public boolean        copyOnPartialWrite()          {return copy_on_partial_write;}
+    /** @deprecated NIO uses a shared selector, not a reader thread per connection. */
+    @Deprecated
     public long           readerIdleTime()              {return reader_idle_time;}
+    /** @deprecated NIO uses a shared selector, not a reader thread per connection. */
+    @Deprecated
     public NioBaseServer  readerIdleTime(long t)        {reader_idle_time=t; return this;}
     public boolean        useDirectMemory()             {return use_direct_memory;}
     public NioBaseServer  useDirectMemory(boolean b)    {this.use_direct_memory=b; return this;}

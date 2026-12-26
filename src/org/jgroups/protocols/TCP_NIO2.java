@@ -36,8 +36,9 @@ public class TCP_NIO2 extends BasicTCP {
     @Property(description="If true, a partial write will make a copy of the data so a buffer can be reused")
     protected boolean copy_on_partial_write=true;
 
-    @Property(description="Number of ms a reader thread on a given connection can be idle (not receiving any messages) " +
-      "until it terminates. New messages will start a new reader",type=AttributeType.TIME)
+    @Property(description="Deprecated; NIO uses a shared selector, not a reader thread per connection",
+      deprecatedMessage="ignored",type=AttributeType.TIME)
+    @Deprecated
     protected long    reader_idle_time=5000;
 
 
@@ -50,7 +51,11 @@ public class TCP_NIO2 extends BasicTCP {
     public boolean  copyOnPartialWrite() {return copy_on_partial_write;}
     public TCP_NIO2 copyOnPartialWrite(boolean c) {this.copy_on_partial_write=c; return this;}
 
+    /** @deprecated NIO uses a shared selector, not a reader thread per connection. */
+    @Deprecated
     public long     getReaderIdleTime() {return reader_idle_time;}
+    /** @deprecated NIO uses a shared selector, not a reader thread per connection. */
+    @Deprecated
     public TCP_NIO2 setReaderIdleTime(long r) {this.reader_idle_time=r; return this;}
 
     @ManagedAttribute(description="The number of connections",type=AttributeType.SCALAR,gauge=true)
@@ -84,8 +89,9 @@ public class TCP_NIO2 extends BasicTCP {
       "connections (not all bytes were written)", type=AttributeType.SCALAR)
     public int     numDrops()         {return server.numDrops();}
 
-    @ManagedAttribute(description="Number of ms a reader thread on a given connection can be idle (not receiving any messages) " +
-      "until it terminates. New messages will start a new reader")
+    /** @deprecated NIO uses a shared selector, not a reader thread per connection. */
+    @Deprecated
+    @ManagedAttribute(description="Deprecated; ignored")
     public void readerIdleTime(long t) {
         this.reader_idle_time=t;
         server.readerIdleTime(t);
