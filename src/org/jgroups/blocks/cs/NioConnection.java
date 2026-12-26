@@ -152,12 +152,12 @@ public class NioConnection extends Connection {
      */
     @Override
     public void send(ByteBuffer buf) throws Exception {
-        send(() -> addBuffer(buf));
+        send(() -> addBuffer(buf), 2);
     }
 
     @Override
     public void send(ByteBuffer[] bufs) throws Exception {
-        send(() -> addBuffers(bufs));
+        send(() -> addBuffers(bufs), bufs != null && bufs.length > 0? bufs.length + 1 : 0);
     }
 
     /** Read the length first, then the actual data. This method is not reentrant and access must be synchronized */
@@ -184,11 +184,20 @@ public class NioConnection extends Connection {
 
     @Override
     public void close(boolean graceful) throws IOException {
-        if(isClosed())
-            return;
-        if(graceful && !closed_gracefully)
-            send_buf.add(graceful_close_buf);
-        doClose(); // flushes send_buf
+        send_lock.lock();
+        try {
+            if(isClosed())
+                return;
+            if(graceful && !closed_gracefully) {
+                if(!send_buf.ensureCapacity(1))
+                    flush(); // make room for the close marker before trying to append it
+                send_buf.add(graceful_close_buf);
+            }
+            doClose(); // flushes send_buf
+        }
+        finally {
+            send_lock.unlock();
+        }
     }
 
     public void flush() {
@@ -245,10 +254,18 @@ public class NioConnection extends Connection {
      * @throws Exception If the send failed, e.g. because the channel was closed
      */
     protected void send(Runnable add_buf) throws Exception {
+        send(add_buf, 0);
+    }
+
+    protected void send(Runnable add_buf, int required_capacity) throws Exception {
         send_lock.lock();
         try {
-            if(add_buf != null)
+            if(add_buf != null) {
+                // A previously full queue may now be writable. Try to make space before dropping the new message.
+                if(required_capacity > 0 && !send_buf.ensureCapacity(required_capacity) && send_buf.size() > 0)
+                    send((Runnable)null);
                 add_buf.run();
+            }
             boolean success=send_buf.write(channel);
             if(success)
                 clearSelectionKey(OP_WRITE);
