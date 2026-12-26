@@ -11,7 +11,9 @@ import org.jgroups.util.Rsp;
 import org.jgroups.util.RspList;
 
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -57,6 +59,10 @@ public class GroupRequest<T> extends Request<RspList<T>> {
     @GuardedBy("lock")
     protected int               num_received;    // number of responses (values, exceptions or suspicions)
 
+    /** Rejected responses count towards num_received, but are not marked received in the RspList. */
+    @GuardedBy("lock")
+    protected Set<Address>      rejected_responses;
+
 
 
      /**
@@ -83,15 +89,14 @@ public class GroupRequest<T> extends Request<RspList<T>> {
      * Adds a response to the response table. When all responses have been received, {@code execute()} returns.
      */
     public void receiveResponse(Object response_value, Address sender, boolean is_exception) {
-        Rsp<T> rsp;
-        if(isDone() || (rsp=rsps.get(sender)) == null)
-            return;
-
         RspFilter rsp_filter=options.rspFilter();
         lock.lock();
         try {
+            Rsp<T> rsp;
+            if(isDone() || (rsp=rsps.get(sender)) == null)
+                return;
             if(!rsp.wasReceived()) {
-                if(!(rsp.wasSuspected() || rsp.wasUnreachable()))
+                if(!(rsp.wasSuspected() || rsp.wasUnreachable() || wasRejected(sender)))
                     num_received++;
                 if(rsp_filter == null || rsp_filter.isAcceptable(response_value, sender)) {
                     if(is_exception && response_value instanceof Throwable)
@@ -99,6 +104,11 @@ public class GroupRequest<T> extends Request<RspList<T>> {
                     else
                         rsp.setValue((T)response_value);
                     num_valid++;
+                }
+                else {
+                    if(rejected_responses == null)
+                        rejected_responses=new HashSet<>();
+                    rejected_responses.add(sender);
                 }
             }
 
@@ -125,22 +135,17 @@ public class GroupRequest<T> extends Request<RspList<T>> {
     protected void unreachable(Predicate<SiteAddress> pred) {
         lock.lock();
         try {
+            if(isDone())
+                return;
             for(Map.Entry<Address,Rsp<T>> entry : rsps.entrySet()) {
                 Address member=entry.getKey();
                 if(!(member instanceof SiteAddress addr))
                     continue;
                 if(pred.test(addr)) {
                     Rsp<T> rsp=entry.getValue();
-                    if(rsp != null && rsp.setUnreachable()) {
-                        lock.lock();
-                        try {
-                            if(!(rsp.wasReceived() || rsp.wasSuspected()))
-                                num_received++;
-                        }
-                        finally {
-                            lock.unlock();
-                        }
-                    }
+                    if(rsp != null && rsp.setUnreachable()
+                      && !(rsp.wasReceived() || rsp.wasSuspected() || wasRejected(member)))
+                        num_received++;
                 }
             }
             if(responsesComplete()) {
@@ -172,6 +177,8 @@ public class GroupRequest<T> extends Request<RspList<T>> {
         boolean changed=false;
         lock.lock();
         try {
+            if(isDone())
+                return;
             if(view instanceof MergeView && handle_previous_subgroups) {
                 // we need to set the rsp for member of a subview that doesn't contain local_addr to 'suspected',
                 // unless that rsp has already been received (https://issues.redhat.com/browse/JGRP-2575)
@@ -189,7 +196,7 @@ public class GroupRequest<T> extends Request<RspList<T>> {
                 if(!(mbr instanceof SiteAddress) && !view.containsMember(mbr)) {
                     Rsp<T> rsp=entry.getValue();
                     if(rsp.setSuspected()) {
-                        if(!(rsp.wasReceived() || rsp.wasUnreachable()))
+                        if(!(rsp.wasReceived() || rsp.wasUnreachable() || wasRejected(mbr)))
                             num_received++;
                         changed=true;
                     }
@@ -211,11 +218,14 @@ public class GroupRequest<T> extends Request<RspList<T>> {
 
         lock.lock();
         try {
+            if(isDone())
+                return;
             for(Map.Entry<Address, Rsp<T>> entry: rsps.entrySet()) {
                 Rsp<T> rsp=entry.getValue();
                 if(rsp != null && !(rsp.wasReceived() || rsp.wasSuspected() || rsp.wasUnreachable())) {
                     rsp.setException(new IllegalStateException("transport was closed"));
-                    num_received++;
+                    if(!wasRejected(entry.getKey()))
+                        num_received++;
                     changed=true;
                 }
             }
@@ -285,11 +295,17 @@ public class GroupRequest<T> extends Request<RspList<T>> {
     protected boolean setSuspected(Address mbr) {
         Rsp<T> rsp=rsps.get(mbr);
         if(rsp != null && rsp.setSuspected()) {
-            if(!(rsp.wasReceived() || rsp.wasUnreachable()))
+            if(!(rsp.wasReceived() || rsp.wasUnreachable() || wasRejected(mbr)))
                 num_received++;
             return true;
         }
         return false;
+    }
+
+
+    @GuardedBy("lock")
+    protected boolean wasRejected(Address mbr) {
+        return rejected_responses != null && rejected_responses.contains(mbr);
     }
 
 
@@ -298,8 +314,14 @@ public class GroupRequest<T> extends Request<RspList<T>> {
             return supplier.call();
         }
         catch(Throwable t) {
-            complete(this.rsps);
-            return this.rsps;
+            lock.lock();
+            try {
+                complete(this.rsps);
+                return this.rsps;
+            }
+            finally {
+                lock.unlock();
+            }
         }
         finally {
             corrDone();
