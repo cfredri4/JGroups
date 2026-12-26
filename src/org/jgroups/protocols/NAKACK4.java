@@ -60,12 +60,12 @@ public class NAKACK4 extends ReliableMulticast {
     @ManagedAttribute(type=SCALAR,gauge=true)
     public long getNumUnackedMessages() {
         long minAck=ack_table.min();
-        return minAck > 0 ? seqno.get() - minAck : 0;
+        return Math.max(0, seqno.get() - minAck);
     }
 
     public long getNumUnackedMessages(Address dest) {
-        long minAck=ack_table.min(dest);
-        return minAck > 0 ? seqno.get() - minAck : 0;
+        long minAck=ack_table.min(dest, -1);
+        return minAck >= 0? Math.max(0, seqno.get() - minAck) : 0;
     }
 
     @ManagedAttribute(description="Number of times sender threads were blocked on a full send window",type=SCALAR)
@@ -204,6 +204,7 @@ public class NAKACK4 extends ReliableMulticast {
     protected void reset() {
         Buffer<Message> buf=sendBuf();
         Util.close(buf);
+        ack_table.clear();
         super.reset();
     }
 

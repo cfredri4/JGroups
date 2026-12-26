@@ -32,9 +32,13 @@ public class AckTable {
     }
 
     public long min(Address mbr) {
+        return min(mbr, 0);
+    }
+
+    public long min(Address mbr, long default_value) {
         lock.lock();
         try {
-            return acks.getOrDefault(mbr, 0L);
+            return acks.getOrDefault(mbr, default_value);
         } finally {
             lock.unlock();
         }
@@ -90,7 +94,7 @@ public class AckTable {
         lock.lock();
         try {
             acks.clear();
-            min=computeMin();
+            min=0;
             return this;
         }
         finally {
