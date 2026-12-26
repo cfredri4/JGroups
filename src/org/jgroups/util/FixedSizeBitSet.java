@@ -198,7 +198,7 @@ public class FixedSizeBitSet {
      * Returns the index of the first bit that is set to {@code false}
      * that occurs on or after the specified starting index.
      * @param fromIndex the index to start checking from (inclusive).
-     * @return the index of the next clear bit.
+     * @return the index of the next clear bit, or -1 if there is none within the set's size.
      * @throws IndexOutOfBoundsException if the specified index is negative.
      */
     public int nextClearBit(int fromIndex) {
@@ -216,8 +216,10 @@ public class FixedSizeBitSet {
         long word=~words[u] & (WORD_MASK << fromIndex);
 
         while(true) {
-            if(word != 0)
-                return (u * BITS_PER_WORD) + Long.numberOfTrailingZeros(word);
+            if(word != 0) {
+                int index=(u * BITS_PER_WORD) + Long.numberOfTrailingZeros(word);
+                return index < size? index : -1;
+            }
             if(++u == words.length)
                 return -1;
             word=~words[u];
@@ -235,6 +237,8 @@ public class FixedSizeBitSet {
      * @throws IndexOutOfBoundsException if the specified index is less than {@code -1}
      */
     public int previousSetBit(int from) {
+        if(from == -1)
+            return -1;
         if(from < 0 || from >= size)
             throw new IndexOutOfBoundsException("index: " + from);
 
@@ -332,14 +336,16 @@ public class FixedSizeBitSet {
         int num=Util.MAX_LIST_PRINT_SIZE;
         for(int i=nextSetBit(0); i >= 0; i=nextSetBit(i + 1)) {
             int endOfRun=nextClearBit(i);
+            if(endOfRun == -1)
+                endOfRun=size;
             if(first)
                 first=false;
             else
                 sb.append(", ");
 
-            if(endOfRun != -1 && endOfRun-1 != i) {
+            if(endOfRun-1 != i) {
                 sb.append(i).append('-').append(endOfRun-1);
-                i=endOfRun;
+                i=endOfRun-1;
             }
             else
                 sb.append(i);
