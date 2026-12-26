@@ -8,6 +8,7 @@ import org.jgroups.annotations.ManagedAttribute;
 import org.jgroups.annotations.ManagedOperation;
 import org.jgroups.util.*;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -31,6 +32,7 @@ import static org.jgroups.protocols.TP.MSG_OVERHEAD;
 public class PerDestinationBundler extends BaseBundler implements Runnable {
     protected Address                       local_addr;
     protected final Map<Address,SendBuffer> dests=Util.createConcurrentMap();
+    protected final Map<Address,Object>      pending_removals=new HashMap<>(); // guarded by this
     protected static final Address          NULL=new NullAddress();
     protected Runner                        single_thread_runner;
     protected static final String           THREAD_NAME="pd-bundler";
@@ -95,6 +97,9 @@ public class PerDestinationBundler extends BaseBundler implements Runnable {
 
     public void stop() {
         super.stop();
+        synchronized(this) {
+            pending_removals.clear();
+        }
         dests.values().forEach(SendBuffer::stop);
         dests.clear();
         stopSingleThreadRunner();
@@ -133,39 +138,58 @@ public class PerDestinationBundler extends BaseBundler implements Runnable {
     }
 
     /**
-     * Blocks on the semaphore until messages are available, then iterates through the send buffers and sends all
-     * messages.
-     * When an iteration found no messages to send, the runner calls run() again, blocking on the semaphore until new
-     * messages are available in any of the buffers.
+     * Blocks on the semaphore until messages are available, then sends one batch from each send buffer.
+     * If messages remain queued, signals the runner to make another pass without waiting for new messages.
      * This is the single_sender_thread (use_single_sender_thread=true)
      */
     public void run() {
         try {
             msgs_available.acquire();
             msgs_available.drainPermits();
-            for(SendBuffer buf: dests.values())
+            boolean pending=false;
+            for(SendBuffer buf: dests.values()) {
                 buf.removeAndSend(true);
+                if(!buf.queue.isEmpty())
+                    pending=true;
+            }
+            if(pending)
+                msgs_available.release();
         }
         catch(InterruptedException e) {
             throw new RuntimeException(e); // caught and swallowed by the runner
         }
     }
 
-    public void viewChange(View view) {
+    public synchronized void viewChange(View view) {
         // code removed (https://issues.redhat.com/browse/JGRP-2324, https://issues.redhat.com/browse/JGRP-2960)
         // remove left members after remove_delay ms
         TimeScheduler timer=transport.getTimer();
         final List<Address> left=Util.leftMembers(this.members, view.getMembers());
         super.viewChange(view); // sets this.members
+        pending_removals.keySet().removeAll(view.getMembers());
         if(left != null && !left.isEmpty()) {
-            Runnable r=() -> removeLeftMembers(left);
+            Object token=new Object();
+            left.forEach(mbr -> pending_removals.put(mbr, token));
+            Runnable r=() -> removeLeftMembers(left, token);
             timer.schedule(r, remove_delay, TimeUnit.MILLISECONDS);
         }
     }
 
     protected void removeLeftMembers(final List<Address> left_mbrs) {
+        removeLeftMembers(left_mbrs, null);
+    }
+
+    protected void removeLeftMembers(final List<Address> left_mbrs, Object token) {
         for(Address left: left_mbrs) {
-            SendBuffer send_buf=dests.remove(left);
+            SendBuffer send_buf;
+            synchronized(this) {
+                // Reject stale tasks, including a departure followed by a rejoin and another departure.
+                if(token != null && !pending_removals.remove(left, token))
+                    continue;
+                if(members != null && members.contains(left))
+                    continue;
+                send_buf=dests.remove(left);
+            }
             if(send_buf != null)
                 send_buf.stop();
         }
