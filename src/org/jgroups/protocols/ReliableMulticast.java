@@ -447,8 +447,10 @@ public abstract class ReliableMulticast extends Protocol implements DiagnosticsH
 
     public void stop() {
         running=false;
-        is_server=false;
-        becomeServerQueue().clear();
+        synchronized(this) {
+            is_server=false;
+            becomeServerQueue().clear();
+        }
         stopRetransmitTask();
         xmit_task_map.clear();
         stable_xmit_map.clear();
@@ -494,7 +496,7 @@ public abstract class ReliableMulticast extends Protocol implements DiagnosticsH
                 members=mbrs;
                 view=tmp_view;
                 adjustReceivers(mbrs);
-                is_server=true;  // check vids from now on
+                setServer(true); // check vids from now on
                 if(suppress_log_non_member != null)
                     suppress_log_non_member.removeExpired(suppress_time_non_member_warnings);
                 xmit_task_map.keySet().retainAll(mbrs);
@@ -503,7 +505,7 @@ public abstract class ReliableMulticast extends Protocol implements DiagnosticsH
                 break;
 
             case Event.BECOME_SERVER:
-                is_server=true;
+                setServer(true);
                 flushBecomeServerQueue();
                 break;
 
@@ -564,10 +566,8 @@ public abstract class ReliableMulticast extends Protocol implements DiagnosticsH
         if(hdr == null)
             return up_prot.up(msg);  // pass up (e.g. unicast msg)
 
-        if(!is_server) { // discard messages while not yet server (i.e., until JOIN has returned)
-            queueMessage(msg, hdr.seqno);
+        if(!is_server && queueMessageIfNotServer(msg, hdr.seqno))
             return null;
-        }
 
         switch(hdr.type) {
             case NakAckHeader.MSG -> {
@@ -618,8 +618,7 @@ public abstract class ReliableMulticast extends Protocol implements DiagnosticsH
             if(msg == null || msg.isFlagSet(Message.Flag.NO_RELIABILITY) || (hdr=msg.getHeader(id)) == null)
                 continue;
 
-            if(!is_server) { // discard messages while not yet server (i.e., until JOIN has returned)
-                queueMessage(msg, hdr.seqno);
+            if(!is_server && queueMessageIfNotServer(msg, hdr.seqno)) {
                 it.remove();
                 continue;
             }
@@ -692,6 +691,18 @@ public abstract class ReliableMulticast extends Protocol implements DiagnosticsH
     protected synchronized Queue<Message> becomeServerQueue() {
         return become_server_queue != null? become_server_queue :
           (become_server_queue=new ConcurrentBlockingRingBuffer<>(become_server_queue_size));
+    }
+
+    protected synchronized void setServer(boolean flag) {
+        is_server=flag;
+    }
+
+    /** Rechecks server status under the same lock used to publish the transition to server mode. */
+    protected synchronized boolean queueMessageIfNotServer(Message msg, long seqno) {
+        if(is_server)
+            return false;
+        queueMessage(msg, seqno);
+        return true; // also consume the message if the queue was full
     }
 
     protected void queueMessage(Message msg, long seqno) {
