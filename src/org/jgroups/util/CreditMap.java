@@ -47,7 +47,7 @@ public class CreditMap {
     public Set<Address> keys() {
         lock.lock();
         try {
-            return credits.keySet();
+            return new HashSet<>(credits.keySet());
         }
         finally {
             lock.unlock();
@@ -214,6 +214,8 @@ public class CreditMap {
         try {
             resetStats();
             credits.clear();
+            accumulated_credits=0;
+            min_credits=max_credits;
             credits_available.signalAll();
         }
         finally {
@@ -282,10 +284,13 @@ public class CreditMap {
     }
 
     public long computeLowestCreditWithAccumulated() {
-        long lowest=max_credits;
-        for(long cred: credits.values())
-            lowest=Math.min(cred, lowest);
-        return lowest - accumulated_credits;
+        lock.lock();
+        try {
+            return computeLowestCredit() - accumulated_credits;
+        }
+        finally {
+            lock.unlock();
+        }
     }
 
     /**

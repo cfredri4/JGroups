@@ -10,7 +10,6 @@ import org.jgroups.conf.AttributeType;
 import org.jgroups.util.CreditMap;
 import org.jgroups.util.Tuple;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -156,7 +155,7 @@ public class MFC extends FlowControl {
     protected void handleViewChange(List<Address> mbrs) {
         super.handleViewChange(mbrs);
 
-        Set<Address> keys=new HashSet<>(credits.keys());
+        Set<Address> keys=credits.keys();
         keys.stream().filter(key -> !mbrs.contains(key)).forEach(key -> credits.remove(key));
         mbrs.forEach(key -> credits.putIfAbsent(key));
     }
