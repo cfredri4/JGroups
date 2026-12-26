@@ -79,6 +79,12 @@ public class FRAG2 extends Fragmentation {
     }
 
 
+    public void stop() {
+        super.stop();
+        fragment_list.clear();
+        members.clear();
+    }
+
     public void resetStats() {
         super.resetStats();
         avg_size_down.clear();
@@ -269,8 +275,12 @@ public class FRAG2 extends Fragmentation {
         try {
             entry.set(hdr.frag_id, msg);
             if(entry.isComplete()) {
-                assembled_msg=assembleMessage(entry.fragments, entry.needs_deserialization, hdr);
-                frag_table.remove(hdr.id);
+                try {
+                    assembled_msg=assembleMessage(entry.fragments, entry.needs_deserialization, hdr);
+                }
+                finally {
+                    frag_table.remove(hdr.id, entry);
+                }
                 if(log.isTraceEnabled())
                     log.trace("%s: unfragmented message from %s (size=%d) from %d fragments",
                               local_addr, sender, assembled_msg.getLength(), entry.number_of_frags_recvd);

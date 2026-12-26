@@ -62,6 +62,12 @@ public class FRAG extends Fragmentation {
         down_prot.down(new Event(Event.CONFIG, info));
     }
 
+    public void stop() {
+        super.stop();
+        fragment_list.clear();
+        members.clear();
+    }
+
     public void resetStats() {
         super.resetStats();
         num_sent_msgs=num_received_msgs=0;
@@ -314,6 +320,12 @@ public class FRAG extends Fragmentation {
                 boolean result=containsSender(sender);
                 frag_tables.remove(sender);
                 return result;
+            }
+        }
+
+        public void clear() {
+            synchronized(frag_tables) {
+                frag_tables.clear();
             }
         }
 
