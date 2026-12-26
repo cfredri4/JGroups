@@ -124,10 +124,6 @@ public class UnicastRequest<T> extends Request<T> {
         return around(super::join);
     }
 
-    public T getNow(T valueIfAbsent) {
-        return around(() -> super.getNow(valueIfAbsent));
-    }
-
     public T waitForCompletion(long timeout, TimeUnit unit) throws Exception {
         return getResult(() -> get(timeout, unit));
     }

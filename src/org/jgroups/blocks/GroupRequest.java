@@ -255,10 +255,6 @@ public class GroupRequest<T> extends Request<RspList<T>> {
         return doAndComplete(super::join);
     }
 
-    public RspList<T> getNow(RspList<T> valueIfAbsent) {
-        return doAndComplete(() -> super.getNow(valueIfAbsent));
-    }
-
     public RspList<T> waitForCompletion(long timeout, TimeUnit unit) {
         return doAndComplete(() -> super.get(timeout, unit));
     }
