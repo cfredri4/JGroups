@@ -72,13 +72,15 @@ public abstract class BaseServer implements Closeable, ConnectionListener {
     protected int                             linger=-1;
     protected TimeService                     time_service;
     protected TimeScheduler                   timer;                       // optional; used to enforce deadlines, e.g. of TLS handshakes
-    // to access the connection map, 1 lock / destination
-    protected final Map<Address,Lock>         locks=new ConcurrentHashMap<>();
+    // stable, striped locks to serialize connection management per destination
+    protected final Lock[]                    locks=new Lock[256];
 
 
     protected BaseServer(ThreadFactory f, SocketFactory sf, int recv_buf_size) {
         this.factory=f;
         this.recv_buf_size=recv_buf_size;
+        for(int i=0; i < locks.length; i++)
+            locks[i]=new ReentrantLock();
         if(sf != null)
             this.socket_factory=sf;
     }
@@ -158,7 +160,6 @@ public abstract class BaseServer implements Closeable, ConnectionListener {
         for(Connection c: conns.values())
             Util.close(c);
         conns.clear();
-        locks.clear();
         conn_listeners.clear();
     }
 
@@ -306,8 +307,8 @@ public abstract class BaseServer implements Closeable, ConnectionListener {
         if(connected(conn=conns.get(dest)))
             return conn;
 
-        // we acquire a separate lock for each destination, so that connection/send attempts to destination D2
-        // are not blocked by connection/send attempts to destination D1 (https://issues.redhat.com/browse/JGRP-2905)
+        // stripe locks by destination to allow independent connection attempts in most cases
+        // (https://issues.redhat.com/browse/JGRP-2905)
         Lock lock=getLock(dest);
         lock.lock();
         try {
@@ -428,19 +429,18 @@ public abstract class BaseServer implements Closeable, ConnectionListener {
     public void removeConnectionIfPresent(Address address, Connection conn) {
         if(address == null || conn == null)
             return;
-        Connection tmp=null;
+        boolean removed;
         Lock lock=getLock(address);
         lock.lock();
         try {
-            Connection existing=conns.get(address);
-            if(conn == existing)
-                tmp=conns.remove(address);
-        } finally {
+            removed=conns.remove(address, conn);
+        }
+        finally {
             lock.unlock();
         }
-        if(tmp != null) { // Moved conn close outside of sync block (https://issues.redhat.com/browse/JGRP-2053)
+        if(removed) { // Moved conn close outside of sync block (https://issues.redhat.com/browse/JGRP-2053)
             log.trace("%s: removed connection to %s", local_addr, address);
-            Util.close(tmp);
+            Util.close(conn);
         }
     }
 
@@ -472,22 +472,19 @@ public abstract class BaseServer implements Closeable, ConnectionListener {
     public void retainAll(Collection<Address> current_mbrs, Predicate<PhysicalAddress> is_mbr) {
         if(current_mbrs == null)
             return;
-        Map<Address,Connection> copy=new HashMap<>(conns);
-        conns.keySet().retainAll(current_mbrs);
-        locks.keySet().retainAll(current_mbrs);
-        copy.keySet().removeAll(current_mbrs);
-        for(Map.Entry<Address,Connection> e: copy.entrySet()) {
-            PhysicalAddress key=(PhysicalAddress)e.getKey();
-            if(is_mbr != null && is_mbr.test(key))
-                continue;
+        Predicate<Address> retain=addr -> current_mbrs.contains(addr)
+          || is_mbr != null && addr instanceof PhysicalAddress phys && is_mbr.test(phys);
+        for(Map.Entry<Address,Connection> e: conns.entrySet()) {
+            Address key=e.getKey();
             Connection conn=e.getValue();
+            if(retain.test(key) || !conns.remove(key, conn))
+                continue;
             try {
                 conn.close(false); // https://redhat.atlassian.net/browse/JGRP-3045
             }
             catch(Throwable ignored) {
             }
         }
-        copy.clear();
     }
 
     public void notifyConnectionClosed(Connection conn) {
@@ -561,8 +558,8 @@ public abstract class BaseServer implements Closeable, ConnectionListener {
     }
 
     protected Lock getLock(Address dest) {
-        Lock l=locks.get(dest);
-        return l != null? l : locks.computeIfAbsent(dest, __ -> new ReentrantLock());
+        int hash=dest.hashCode();
+        return locks[(hash ^ (hash >>> 16)) & (locks.length-1)];
     }
 
     protected static boolean connected(Connection c) {
