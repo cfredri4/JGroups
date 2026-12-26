@@ -28,6 +28,8 @@ public class TimeScheduler3 implements TimeScheduler, Runnable {
 
     /** Thread which removes tasks ready to be executed from the queue and submits them to the pool for execution */
     protected volatile Thread             runner;
+    protected final Object                task_lock=new Object();
+    protected volatile long                generation;
 
     protected static final Log            log=LogFactory.getLog(TimeScheduler3.class);
 
@@ -157,18 +159,16 @@ public class TimeScheduler3 implements TimeScheduler, Runnable {
     public synchronized void stop() {
         Thread tmp=runner;
         runner=null;
+        synchronized(task_lock) {
+            generation++;
+            // Prevent recurring tasks from an earlier generation from re-entering the queue.
+            for(Task entry: queue)
+                entry.cancel(true);
+            queue.clear();
+        }
         if(tmp != null) {
             tmp.interrupt();
             try {tmp.join(500);} catch(InterruptedException e) {}
-        }
-
-        // we may need to do multiple iterations as the iterator works on a copy and tasks might have been added just
-        // after the iterator() call returned
-        while(!queue.isEmpty()) {
-            for(Task entry : queue) {
-                entry.cancel(true);
-                queue.remove(entry);
-            }
         }
 
         if(pool instanceof ThreadPoolExecutor p && shut_down_pool) {
@@ -262,8 +262,12 @@ public class TimeScheduler3 implements TimeScheduler, Runnable {
     }
 
     protected Task add(Task task) {
-        queue.add(task);
-        // removeCancelledTasks();
+        synchronized(task_lock) {
+            if(task instanceof RecurringTask recurring && recurring.task_generation != generation)
+                task.cancel(false);
+            else
+                queue.add(task);
+        }
         return task;
     }
 
@@ -349,10 +353,11 @@ public class TimeScheduler3 implements TimeScheduler, Runnable {
         protected final long     period; // ns
         protected final long     initial_delay; // ns
         protected int            cnt=1; // number of invocations (for fixed rate invocations)
+        protected final long     task_generation=generation;
 
         public RecurringTask(Runnable runnable, TaskType type, long initial_delay, long delay, TimeUnit unit, boolean can_block) {
             super(runnable, initial_delay, unit, can_block);
-            this.initial_delay=TimeUnit.NANOSECONDS.convert(initial_delay, TimeUnit.MILLISECONDS);
+            this.initial_delay=TimeUnit.NANOSECONDS.convert(Math.max(0, initial_delay), unit);
             this.type=type;
             period=TimeUnit.NANOSECONDS.convert(delay, unit);
             if(type == TaskType.dynamic && !(runnable instanceof TimeScheduler.Task))
@@ -360,6 +365,10 @@ public class TimeScheduler3 implements TimeScheduler, Runnable {
         }
 
         public void run() {
+            if(task_generation != generation) {
+                cancel(false);
+                return;
+            }
             if(isDone())
                 return;
             super.run();
