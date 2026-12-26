@@ -155,13 +155,11 @@ public class ConcurrentBlockingRingBuffer<T> implements BlockingQueue<T> {
         T val=array.get(ri);
         if(val == null)
             return null;
-        int old_size=size.getAndUpdate(DECR); // decrement by 1
-        if(old_size == 0)
-            return null;
-        // we need to null the element: if we didn't, a producer could update size but not yet write the
-        // element to the array, and so the consumer would read an old element
+        // Clear the slot before making space available to producers. Otherwise a producer could
+        // overwrite the slot after size is decremented but before it is cleared.
         array.set(ri, null);
         ri=advance(ri);
+        int old_size=size.getAndUpdate(DECR); // decrement by 1
         if(block_on_full && old_size >= capacity)
             signalNotFull();
         return val;
