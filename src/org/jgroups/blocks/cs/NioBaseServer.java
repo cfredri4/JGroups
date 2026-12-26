@@ -158,7 +158,10 @@ public abstract class NioBaseServer extends BaseServer {
                         }
                     }
                     catch(Throwable ex) {
-                        closeConnection(conn);
+                        if(conn != null)
+                            closeConnection(conn);
+                        else
+                            log.warn("failed accepting connection: %s", ex);
                     }
                     finally {
                         if(key.isValid())
