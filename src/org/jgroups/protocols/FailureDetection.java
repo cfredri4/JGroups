@@ -359,7 +359,7 @@ public abstract class FailureDetection extends Protocol {
     class TimeoutChecker implements Runnable {
 
         public void run() {
-            synchronized(this) {
+            synchronized(FailureDetection.this) {
                 retainKeys(members); // remove all non-members (// https://issues.redhat.com/browse/JGRP-2387)
             }
             List<Address> suspects=new LinkedList<>();
