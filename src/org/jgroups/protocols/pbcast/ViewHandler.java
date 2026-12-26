@@ -80,20 +80,25 @@ public class ViewHandler<R> {
 
     /** Clears the queue and discards new requests from now on */
     public void suspend() {
-        if(suspended.compareAndSet(false, true)) {
-            lock.lock();
-            try {
+        lock.lock();
+        try {
+            if(suspended.compareAndSet(false, true))
                 requests.clear();
-            }
-            finally {
-                lock.unlock();
-            }
+        }
+        finally {
+            lock.unlock();
         }
     }
 
 
     public void resume() {
-        suspended.compareAndSet(true, false);
+        lock.lock();
+        try {
+            suspended.compareAndSet(true, false);
+        }
+        finally {
+            lock.unlock();
+        }
     }
 
     /** Blocks the caller until the <em>current</em> set of requests being processed have been completed. Returns
@@ -173,13 +178,13 @@ public class ViewHandler<R> {
     protected boolean _add(R req) {
         if(req == null)
             return false;
-        if(suspended.get()) {
-            log().trace("%s: queue is suspended; request %s is discarded", gms.getAddress(), req);
-            return false;
-        }
         String log= Util.utcNow() + ": " + req;
         lock.lock();
         try {
+            if(suspended.get()) {
+                log().trace("%s: queue is suspended; request %s is discarded", gms.getAddress(), req);
+                return false;
+            }
             if(!requests.contains(req)) { // non-null check already performed (above)
                 requests.add(req);
                 history.add(log);
@@ -202,13 +207,12 @@ public class ViewHandler<R> {
     protected boolean _add(Collection<R> reqs) {
         if(reqs == null || reqs.isEmpty())
             return false;
-        if(suspended.get()) {
-            log().trace("%s: queue is suspended; requests %s are discarded", gms.getAddress(), reqs);
-            return false;
-        }
-
         lock.lock();
         try {
+            if(suspended.get()) {
+                log().trace("%s: queue is suspended; requests %s are discarded", gms.getAddress(), reqs);
+                return false;
+            }
             for(R req: reqs) {
                 if(req != null && !requests.contains(req)) {
                     requests.add(req);
