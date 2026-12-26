@@ -565,7 +565,9 @@ public final class Bits {
         }
         else {
             byte[] bytes=buf.array();
-            return new String(bytes, buf.arrayOffset() + buf.position(), len);
+            String s=new String(bytes, buf.arrayOffset() + buf.position(), len);
+            buf.position(buf.position() + len);
+            return s;
         }
     }
 
