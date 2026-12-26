@@ -145,14 +145,14 @@ public class AckCollector {
     protected synchronized void addAll(Collection<Address> members, Collection<Address> exclude) {
         if(members == null)
             return;
-        members.stream().filter(m -> m != null && !missing_acks.contains(m) && (exclude != null && !exclude.contains(m)))
+        members.stream().filter(m -> m != null && !missing_acks.contains(m) && (exclude == null || !exclude.contains(m)))
           .forEach(missing_acks::add);
     }
 
     protected synchronized void addAll(Collection<Address> members, Address ... exclude) {
         if(members == null)
             return;
-        members.stream().filter(m -> m != null && !missing_acks.contains(m) && (exclude != null && !Util.contains(m, exclude)))
+        members.stream().filter(m -> m != null && !missing_acks.contains(m) && (exclude == null || !Util.contains(m, exclude)))
           .forEach(missing_acks::add);
     }
 }
