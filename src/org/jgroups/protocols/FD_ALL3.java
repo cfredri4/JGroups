@@ -28,7 +28,7 @@ public class FD_ALL3 extends FailureDetection {
     protected final Map<Address,Bitmap> timestamps=Util.createConcurrentMap();
 
     @ManagedAttribute(description="The number of bits for each member (timeout / interval)")
-    protected int                       num_bits;
+    protected volatile int              num_bits;
 
 
     protected Map<Address,?> getTimestamps()                {return timestamps;}
@@ -53,16 +53,39 @@ public class FD_ALL3 extends FailureDetection {
             throw new IllegalStateException("interval needs to be smaller than timeout");
     }
 
-    @Override public FD_ALL3 setTimeout(long t) {
+    @Override public synchronized FD_ALL3 setTimeout(long t) {
         super.setTimeout(t);
-        num_bits=computeBits();
+        resizeBitmaps();
         return this;
     }
 
-    @Override public FD_ALL3 setInterval(long i) {
+    @Override public synchronized FD_ALL3 setInterval(long i) {
         super.setInterval(i);
-        num_bits=computeBits();
+        resizeBitmaps();
+        lock.lock();
+        try {
+            if(isHeartbeatSenderRunning()) {
+                stopHeartbeatSender();
+                startHeartbeatSender();
+            }
+            if(isTimeoutCheckerRunning()) {
+                stopTimeoutChecker();
+                startTimeoutChecker();
+            }
+        }
+        finally {
+            lock.unlock();
+        }
         return this;
+    }
+
+    protected void resizeBitmaps() {
+        int bits=computeBits();
+        if(bits != num_bits) {
+            num_bits=bits;
+            // Give existing members a fresh timeout using the new bitmap size.
+            timestamps.replaceAll((addr, bm) -> new Bitmap(bits));
+        }
     }
 
     @Override protected void update(Address sender, boolean log_msg, boolean skip_if_exists) {
@@ -85,6 +108,11 @@ public class FD_ALL3 extends FailureDetection {
 
     protected <T> boolean needsToBeSuspected(Address mbr, T value) {
         Bitmap bm=(Bitmap)value;
+        int bits=num_bits;
+        if(bm.bits.length() != bits) {
+            timestamps.replace(mbr, bm, new Bitmap(bits));
+            return false;
+        }
         boolean suspect=bm.needsToSuspect();
         bm.advance();
         if(suspect) {
