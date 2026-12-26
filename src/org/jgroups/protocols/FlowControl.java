@@ -112,6 +112,12 @@ public abstract class FlowControl extends Protocol {
     public long                      getMaxBlockTime()                    {return max_block_time;}
     public <T extends FlowControl> T setMaxBlockTime(long t)              {max_block_time=t; return (T)this;}
 
+    /** A non-positive configured timeout represents an effectively indefinite wait. */
+    protected long effectiveMaxBlockTime() {
+        long timeout=max_block_time;
+        return timeout > 0? timeout : Long.MAX_VALUE;
+    }
+
     /** Don't remove! https://issues.redhat.com/browse/JGRP-2814 */
     @ManagedAttribute(type=SCALAR) @Deprecated
     public long                      getNumberOfCreditRequestsReceived()  {return num_credit_requests_received;}

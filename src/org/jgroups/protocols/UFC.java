@@ -88,6 +88,8 @@ public class UFC extends FlowControl {
         super.stop();
         unblock();
         sent.values().forEach(Credit::reset);
+        sent.clear();
+        received.clear();
     }
 
     public void resetStats() {
@@ -107,13 +109,19 @@ public class UFC extends FlowControl {
         if(cred == null)
             return down_prot.down(msg);
 
-        while(running && sent.containsKey(dest)) {
-            boolean rc=cred.decrementIfEnoughCredits(msg, length, max_block_time);
+        boolean dont_block=msg.isFlagSet(Message.TransientFlag.DONT_BLOCK);
+        while(running && sent.get(dest) == cred) {
+            long timeout=effectiveMaxBlockTime();
+            boolean rc=cred.decrementIfEnoughCredits(msg, length, dont_block? 0 : timeout);
             if(rc || !running)
                 break;
 
-            if(cred.needToSendCreditRequest(max_block_time))
+            if(cred.needToSendCreditRequest(timeout))
                 sendCreditRequest(dest, Math.max(0, max_credits - cred.get()));
+            if(dont_block) {
+                num_msgs_dropped++;
+                return null;
+            }
         }
 
         // send message - either after regular processing, or after blocking (when enough credits available again)
@@ -126,7 +134,7 @@ public class UFC extends FlowControl {
         if(mbrs == null) return;
 
         // add members not in membership to received and sent hashmap (with full credits)
-        mbrs.stream().filter(addr -> !sent.containsKey(addr)).forEach(addr -> sent.put(addr, createCredit((int)max_credits)));
+        mbrs.stream().filter(addr -> !sent.containsKey(addr)).forEach(addr -> sent.put(addr, createCredit(max_credits)));
 
         // remove members that left
         Iterator<? extends Map.Entry<Address,? extends Credit>> it=sent.entrySet().iterator();
@@ -153,6 +161,12 @@ public class UFC extends FlowControl {
             log.trace("received %d credits from %s, old credits: %s, new credits: %d", increase, sender, cred, new_credit);
         }
         cred.increment(increase, max_credits);
+    }
+
+    protected <T extends Credit> T createCredit(long initial_credits) {
+        if(initial_credits >= Integer.MIN_VALUE && initial_credits <= Integer.MAX_VALUE)
+            return createCredit((int)initial_credits);
+        return (T)new Credit(initial_credits);
     }
 
     protected <T extends Credit> T createCredit(int initial_credits) {

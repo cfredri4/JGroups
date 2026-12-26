@@ -110,7 +110,7 @@ public class MFC extends FlowControl {
 
         boolean dont_block=msg.isFlagSet(Message.TransientFlag.DONT_BLOCK);
         while(running) {
-            long timeout=dont_block? 0 : max_block_time; // timeout == 0 won't block the decrement() below
+            long timeout=dont_block? 0 : effectiveMaxBlockTime(); // timeout == 0 won't block the decrement() below
             boolean rc=credits.decrement(msg, length, timeout);
             if(rc || !running)
                 break;
@@ -135,7 +135,7 @@ public class MFC extends FlowControl {
         long current_time=System.nanoTime();
         synchronized(this) {
             // will most likely send a request the first time (last_credit_request is 0), unless nanoTime() is negative
-            if(current_time - last_credit_request >= TimeUnit.NANOSECONDS.convert(max_block_time, TimeUnit.MILLISECONDS)) {
+            if(current_time - last_credit_request >= TimeUnit.NANOSECONDS.convert(effectiveMaxBlockTime(), TimeUnit.MILLISECONDS)) {
                 last_credit_request=current_time;
                 return true;
             }
