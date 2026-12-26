@@ -30,7 +30,7 @@ public record AsciiString(byte[] val) implements Comparable<AsciiString> {
 
     public int compareTo(AsciiString str) {
         if(str == null) return 1;
-        if(this.val.hashCode() == str.val.hashCode())
+        if(this.val == str.val)
             return 0;
 
         int len1=val.length;
