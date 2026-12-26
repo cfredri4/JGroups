@@ -40,7 +40,7 @@ public class PingHeader extends Header {
     public int serializedSize() {
         int retval=Global.BYTE_SIZE *3; // type, cluster_name presence and initial_discovery
         if(cluster_name != null)
-            retval += cluster_name.length() +2;
+            retval += Bits.sizeUTF(cluster_name);
         return retval;
     }
 

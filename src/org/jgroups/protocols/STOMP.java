@@ -5,6 +5,7 @@ import org.jgroups.annotations.MBean;
 import org.jgroups.annotations.ManagedAttribute;
 import org.jgroups.annotations.Property;
 import org.jgroups.stack.Protocol;
+import org.jgroups.util.Bits;
 import org.jgroups.util.MessageBatch;
 import org.jgroups.util.StackType;
 import org.jgroups.util.UUID;
@@ -620,8 +621,8 @@ public class STOMP extends Protocol implements Runnable {
         public int serializedSize() {
             int retval=Global.INT_SIZE *2; // type + size of hashmap
             for(Map.Entry<String,String> entry: headers.entrySet()) {
-                retval+=entry.getKey().length() +2;
-                retval+=entry.getValue().length() +2;
+                retval+=Bits.sizeUTF(entry.getKey());
+                retval+=Bits.sizeUTF(entry.getValue());
             }
             return retval;
         }

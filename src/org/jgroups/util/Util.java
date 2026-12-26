@@ -1975,7 +1975,7 @@ public class Util {
     public static int size(String s) {
         int retval=Global.BYTE_SIZE;
         if(s != null)
-            retval+=s.length() + 2;
+            retval+=Bits.sizeUTF(s);
         return retval;
     }
 
@@ -2055,16 +2055,14 @@ public class Util {
 
     /**
      * Returns the marshalled size of a Collection of Addresses.
-     * <em>Assumes elements are of the same type !</em>
-     * @param addrs A list of addresses
-     * @return long size
+     * @param addrs A collection of addresses
+     * @return marshalled size
      */
     public static int size(Collection<? extends Address> addrs) {
         int retval=Global.SHORT_SIZE; // number of elements
-        if(addrs != null && !addrs.isEmpty()) {
-            Address addr=addrs.iterator().next();
-            retval+=size(addr) * addrs.size();
-        }
+        if(addrs != null)
+            for(Address addr : addrs)
+                retval+=Util.size(addr);
         return retval;
     }
 

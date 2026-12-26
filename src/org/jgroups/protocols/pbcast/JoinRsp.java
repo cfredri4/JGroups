@@ -6,6 +6,7 @@ import org.jgroups.Constructable;
 import org.jgroups.Global;
 import org.jgroups.MergeView;
 import org.jgroups.View;
+import org.jgroups.util.Bits;
 import org.jgroups.util.Digest;
 import org.jgroups.util.SizeStreamable;
 
@@ -114,7 +115,7 @@ public class JoinRsp implements SizeStreamable, Constructable<JoinRsp> {
             retval+=digest.serializedSize(false);
 
         if(fail_reason != null)
-            retval+=fail_reason.length() +2;
+            retval+=Bits.sizeUTF(fail_reason);
         return retval;
     }
 

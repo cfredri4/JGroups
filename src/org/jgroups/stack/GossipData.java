@@ -113,7 +113,7 @@ public class GossipData implements SizeStreamable {
     public int serializedSize() {
         int retval=Global.BYTE_SIZE;   // type
         if(group != null)
-            retval+=group.length() +2; // group
+            retval+=Bits.sizeUTF(group); // group
         retval+=Global.BYTE_SIZE;      // presence for group
         retval+=Util.size(addr);       // addr
         retval+=Util.size(sender);
@@ -121,7 +121,7 @@ public class GossipData implements SizeStreamable {
         if(type != GossipType.MESSAGE) {
             retval+=Global.BYTE_SIZE;     // presence byte for logical_name
             if(logical_name != null)
-                retval+=logical_name.length() +2;
+                retval+=Bits.sizeUTF(logical_name);
 
             retval+=Global.SHORT_SIZE;    // ping_data
             if(ping_data != null)

@@ -2,6 +2,7 @@ package org.jgroups.admin;
 
 import org.jgroups.Header;
 import org.jgroups.util.Bits;
+import org.jgroups.util.Util;
 
 import java.io.DataInput;
 import java.io.DataOutput;
@@ -51,7 +52,7 @@ public class AdminHeader extends Header {
 
     @Override
     public int serializedSize() {
-        return Bits.size(key) + Integer.BYTES + Bits.size(command);
+        return Util.size(key) + Integer.BYTES + Util.size(command);
     }
 
     @Override

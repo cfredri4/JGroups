@@ -120,7 +120,7 @@ public class PingData implements SizeStreamable, Constructable<PingData>, Compar
         retval+=Util.size(sender);
         retval+=Global.BYTE_SIZE;     // presence byte for logical_name
         if(logical_name != null)
-            retval+=logical_name.length() +2;
+            retval+=Bits.sizeUTF(logical_name);
         retval+=Util.size(physical_addr);
         retval+=Util.size(mbrs);
         return retval;

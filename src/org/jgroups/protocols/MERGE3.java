@@ -549,7 +549,7 @@ public class MERGE3 extends Protocol {
             retval+=Util.size(view_id);
             retval+=Global.BYTE_SIZE;     // presence byte for logical_name
             if(logical_name != null)
-                retval+=logical_name.length() +2;
+                retval+=Bits.sizeUTF(logical_name);
             retval+=Util.size(physical_addr);
             return retval;
         }

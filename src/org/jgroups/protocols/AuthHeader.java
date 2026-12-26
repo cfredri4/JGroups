@@ -4,6 +4,7 @@ import org.jgroups.Global;
 import org.jgroups.Header;
 import org.jgroups.auth.AuthToken;
 import org.jgroups.conf.ClassConfigurator;
+import org.jgroups.util.Bits;
 
 import java.io.DataInput;
 import java.io.DataOutput;
@@ -94,7 +95,7 @@ public class AuthHeader extends Header {
         short id=ClassConfigurator.getMagicNumber(tok.getClass());
         if(id < 0) {
             String classname=tok.getClass().getName();
-            retval+=classname.length() +2;
+            retval+=Bits.sizeUTF(classname);
         }
         retval+=tok.size();
         return retval;
