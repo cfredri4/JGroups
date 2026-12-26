@@ -37,7 +37,7 @@ public class AsyncExecutor<T> implements Lifecycle {
     @ManagedAttribute(description="Messages that were sent on the caller's thread due to an exhausted pool",type=SCALAR)
     protected final LongAdder num_sends_on_callers_thread=new LongAdder();
 
-    protected ThreadPool      thread_pool;
+    protected volatile ThreadPool thread_pool;
     protected Executor        executor;
 
     public boolean          enabled()                  {return enabled;}
@@ -66,7 +66,7 @@ public class AsyncExecutor<T> implements Lifecycle {
 
     public CompletableFuture<T> execute(Supplier<T> t, boolean can_be_dropped) {
         Task<T> task=new Task<>(t, new CompletableFuture<>());
-        Executor exec=executor;
+        Executor exec;
         try {
             num_sends.increment();
             if(enabled && (exec=exec()) != null)
@@ -95,8 +95,8 @@ public class AsyncExecutor<T> implements Lifecycle {
     }
 
     protected Executor exec() {
-        Executor exec=executor;
-        return exec != null? exec : (exec=executor=thread_pool.pool());
+        ThreadPool pool=thread_pool;
+        return executor=pool != null? pool.pool() : null;
     }
 
 

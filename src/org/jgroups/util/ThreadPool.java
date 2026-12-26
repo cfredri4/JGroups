@@ -26,7 +26,7 @@ import static org.jgroups.util.SuppressLog.Level.warn;
  */
 public class ThreadPool implements Lifecycle {
     private static final MethodHandle EXECUTORS_NEW_THREAD_PER_TASK_EXECUTOR=getNewThreadPerTaskExecutorHandle();
-    protected Executor            thread_pool;
+    protected volatile Executor   thread_pool;
     protected Log                 log;
     protected ThreadFactory       thread_factory;
     protected Address             address;
