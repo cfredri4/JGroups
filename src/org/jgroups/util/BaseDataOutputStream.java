@@ -116,7 +116,7 @@ public abstract class BaseDataOutputStream extends OutputStream implements DataO
                 utflen += 2;
         }
 
-        if (utflen > 65535)
+        if (utflen >= 65535) // 0xffff is reserved for null
             throw new IllegalArgumentException("encoded string too long: " + utflen + " bytes");
 
         byte[] bytearr=new byte[utflen+2];

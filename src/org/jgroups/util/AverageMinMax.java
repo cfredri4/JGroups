@@ -36,9 +36,10 @@ public class AverageMinMax extends Average {
     public <T extends Average> T add(long num) {
         if(num < 0)
             return (T)this;
-        super.add(num);
         long tmp=max;
-        if(tmp == 0)
+        boolean first=tmp == 0 && isEmpty();
+        super.add(num);
+        if(first)
             min=max=num;
         else {
             if(num > tmp)

@@ -143,7 +143,7 @@ public class ByteBufferOutputStream extends BaseDataOutputStream {
             }
         }
 
-        if (utflen > 65535)
+        if (utflen >= 65535) // 0xffff is reserved for null
             throw new UTFDataFormatException("encoded string too long: " + utflen + " bytes");
 
         writeShort(utflen);

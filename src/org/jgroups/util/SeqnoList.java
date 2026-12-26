@@ -80,9 +80,11 @@ public class SeqnoList extends FixedSizeBitSet implements SizeStreamable, Iterab
 
     /** Removes all seqnos &lt; seqno */
     public SeqnoList removeLowerThan(long seqno) {
-        int to=index(seqno-1);
-        if(to >= 0)
-            super.clear(0, to);
+        if(seqno <= offset || size == 0)
+            return this;
+        long distance=seqno-offset;
+        int to=distance <= 0 || distance > size? size-1 : (int)(distance-1);
+        super.clear(0, to);
         return this;
     }
 

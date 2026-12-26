@@ -272,12 +272,12 @@ public class FixedSizeBitSet {
      * Flips all bits: 1 --> 0 and 0 --> 1
      */
     public void flip() {
-        int fromIndex=0, toIndex=size();
+        int fromIndex=0, toIndex=size;
         if (fromIndex == toIndex)
             return;
 
         int startWordIndex = wordIndex(fromIndex);
-        int endWordIndex   = wordIndex(toIndex);
+        int endWordIndex   = wordIndex(toIndex-1);
 
         long firstWordMask = WORD_MASK << fromIndex;
         long lastWordMask  = WORD_MASK >>> -toIndex;
