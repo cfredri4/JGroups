@@ -184,7 +184,7 @@ public class BatchMessage extends BaseMessage implements Iterable<Message> {
         }
 
         public Message next() {
-            if(current_index >= msgs.length)
+            if(!hasNext())
                 throw new NoSuchElementException();
             return msgs[current_index++];
         }
