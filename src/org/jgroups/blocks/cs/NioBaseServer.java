@@ -4,12 +4,23 @@ import org.jgroups.Address;
 import org.jgroups.annotations.ManagedAttribute;
 import org.jgroups.annotations.ManagedOperation;
 import org.jgroups.conf.AttributeType;
+import org.jgroups.nio.TlsChannel;
+import org.jgroups.stack.IpAddress;
 import org.jgroups.util.SocketFactory;
+import org.jgroups.util.TLS;
 import org.jgroups.util.ThreadFactory;
 
+import javax.net.ssl.SSLContext;
+import java.net.InetSocketAddress;
 import java.nio.channels.*;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -35,6 +46,11 @@ public abstract class NioBaseServer extends BaseServer {
     protected long              reader_idle_time=20000;
 
     protected boolean           use_direct_memory=true;
+    protected TLS               tls;
+    protected SSLContext        ssl_context;
+    protected Executor          tls_tasks=ForkJoinPool.commonPool();
+    protected final Set<NioConnection> pending_tls=ConcurrentHashMap.newKeySet();
+    protected final Set<NioConnection> tls_resumes=ConcurrentHashMap.newKeySet();
 
 
 
@@ -52,6 +68,96 @@ public abstract class NioBaseServer extends BaseServer {
     public NioBaseServer  readerIdleTime(long t)        {reader_idle_time=t; return this;}
     public boolean        useDirectMemory()             {return use_direct_memory;}
     public NioBaseServer  useDirectMemory(boolean b)    {this.use_direct_memory=b; return this;}
+
+    /** Sets TLS before starting the server; the socket factory continues to create ordinary NIO channels. */
+    public NioBaseServer tls(TLS config) {
+        return tls(config, config != null && config.enabled()? config.getOrCreateContext() : null);
+    }
+
+    public NioBaseServer tls(TLS config, SSLContext context) {
+        if(running())
+            throw new IllegalStateException("cannot change TLS while running");
+        if(config != null && config.enabled() && context == null)
+            throw new IllegalArgumentException("TLS requires an SSLContext");
+        tls=config;
+        ssl_context=config != null && config.enabled()? context : null;
+        return this;
+    }
+
+    /** The executor's lifecycle is managed by the caller. Rejections should throw; inline execution blocks the I/O thread. */
+    public NioBaseServer tlsTaskExecutor(Executor executor) {
+        if(running())
+            throw new IllegalStateException("cannot change the TLS executor while running");
+        tls_tasks=Objects.requireNonNull(executor);
+        return this;
+    }
+
+    protected TlsChannel createTlsChannel(SocketChannel ch, Address peer, boolean client, NioConnection conn) {
+        if(ssl_context == null)
+            return null;
+        InetSocketAddress addr=client? (InetSocketAddress)((IpAddress)peer).getSocketAddress() : null;
+        return new TlsChannel(ch, tls.createEngine(ssl_context, addr, client), useDirectMemory(), tls_tasks,
+                              () -> resumeTls(conn), sock_conn_timeout);
+    }
+
+    protected void trackTls(NioConnection conn) {
+        pending_tls.add(conn);
+        selector.wakeup();
+    }
+
+    protected void untrackTls(NioConnection conn) {pending_tls.remove(conn); tls_resumes.remove(conn);}
+
+    protected void tlsProgress(NioConnection conn) {
+        if(conn.tlsSetupComplete() || conn.isClosed())
+            pending_tls.remove(conn);
+    }
+
+    protected void resumeTls(NioConnection conn) {
+        if(!conn.isClosed() && tls_resumes.add(conn))
+            selector.wakeup();
+    }
+
+    protected void closePendingTls() {
+        for(NioConnection conn: pending_tls) {
+            try {conn.close(false);} catch(Exception ignored) {}
+        }
+        pending_tls.clear();
+        tls_resumes.clear();
+    }
+
+    @Override public void stop() {
+        super.stop();
+        closePendingTls();
+    }
+
+    /** The selector sleeps until network activity, task completion, or the next TLS setup deadline. */
+    protected long tlsSelectTimeout() {
+        long now=System.nanoTime(), timeout=Long.MAX_VALUE;
+        for(NioConnection conn: pending_tls) {
+            long deadline=conn.tls_channel.deadline();
+            if(deadline != 0)
+                timeout=Math.min(timeout, deadline-now);
+        }
+        return timeout == Long.MAX_VALUE? 0 : Math.max(1, TimeUnit.NANOSECONDS.toMillis(timeout));
+    }
+
+    protected void processTlsEvents() {
+        long now=System.nanoTime();
+        for(NioConnection conn: pending_tls) {
+            if(conn.tlsSetupComplete() || conn.isClosed())
+                pending_tls.remove(conn);
+            else if(conn.tls_channel.deadline() != 0 && now-conn.tls_channel.deadline() >= 0) {
+                log.debug("%s: TLS connection setup with %s timed out", local_addr, conn.peerAddress());
+                closeConnection(conn);
+            }
+        }
+        for(NioConnection conn: tls_resumes) {
+            if(!tls_resumes.remove(conn) || conn.isClosed())
+                continue;
+            try {conn.read();}
+            catch(Exception ex) {closeConnection(conn);}
+        }
+    }
 
     public NioBaseServer  copyOnPartialWrite(boolean b) {
         this.copy_on_partial_write=b;
@@ -142,39 +248,41 @@ public abstract class NioBaseServer extends BaseServer {
                             continue;
                         // a key can be connectable *and* readable (https://issues.redhat.com/browse/JGRP-2531)
                         if(key.isConnectable()) {
-                            SocketChannel ch=(SocketChannel)key.channel();
-                            // https://issues.redhat.com/browse/JGRP-2727
-                            if((ch.isConnectionPending() && ch.finishConnect()) || ch.isConnected()) {
-                                conn.clearSelectionKey(SelectionKey.OP_CONNECT);
-                            }
+                            conn.finishConnect();
                         }
                         else if(key.isAcceptable())
                             handleAccept(key);
                         else {
                             if(key.isReadable())
                                 conn.read();
-                            if(key.isWritable())
+                            if(key.isValid() && key.isWritable()) {
                                 conn.send((Runnable)null);
+                                if(conn.tls_channel != null && !conn.isClosed() && conn.tls_channel.hasBufferedInput())
+                                    conn.read(); // a wrap may have unblocked buffered TLS input
+                            }
                         }
                     }
                     catch(Throwable ex) {
-                        closeConnection(conn);
+                        if(conn != null)
+                            closeConnection(conn);
                     }
                     finally {
-                        if(key.isValid())
-                            it.remove();
+                        it.remove();
                     }
                 }
             }
+            closePendingTls();
             acceptorDone();
         }
 
 
         protected boolean doSelect() {
             try {
-                int num=selector.select();
+                int num=ssl_context == null? selector.select() : selector.select(tlsSelectTimeout());
                 num_selects++;
                 checkforPendingRegistrations();
+                if(ssl_context != null)
+                    processTlsEvents();
                 return num >= 0;
             }
             catch(ClosedSelectorException closed_ex) {

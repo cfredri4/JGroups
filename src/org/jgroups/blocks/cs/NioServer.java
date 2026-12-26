@@ -89,6 +89,11 @@ public class NioServer extends NioBaseServer {
             conn=new NioConnection(client_channel, NioServer.this);
             SelectionKey client_key=client_channel.register(selector, OP_READ, conn);
             conn.key(client_key); // we need to set the selection key of the client channel *not* the server channel
+            if(conn.tls_channel != null) {
+                trackTls(conn);
+                conn.connected();
+                return;
+            }
             Address peer_addr=conn.peerAddress();
             if(use_peer_connections)
                 return;
@@ -96,8 +101,9 @@ public class NioServer extends NioBaseServer {
             handleIncomingConnection(peer_addr, conn);
         }
         catch(Throwable ex) {
-            Util.close(conn);
-            removeConnectionIfPresent(conn.peerAddress(), conn);
+            Util.close(conn, client_channel);
+            if(conn != null)
+                removeConnectionIfPresent(conn.peerAddress(), conn);
             throw ex;
         }
     }

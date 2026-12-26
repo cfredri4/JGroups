@@ -6,6 +6,7 @@ import org.jgroups.Version;
 import org.jgroups.annotations.GuardedBy;
 import org.jgroups.nio.Buffers;
 import org.jgroups.nio.MessageReader;
+import org.jgroups.nio.TlsChannel;
 import org.jgroups.stack.IpAddress;
 import org.jgroups.util.ByteArrayDataOutputStream;
 import org.jgroups.util.ByteBufferInputStream;
@@ -20,6 +21,7 @@ import java.net.SocketException;
 import java.nio.ByteBuffer;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.SelectionKey;
+import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.SocketChannel;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
@@ -33,6 +35,10 @@ import static java.nio.channels.SelectionKey.*;
  */
 public class NioConnection extends Connection {
     protected final SocketChannel     channel;        // the channel to the peer
+    protected final TlsChannel        tls_channel;
+    protected final boolean           incoming;
+    protected volatile boolean        incoming_registered;
+    protected volatile boolean        tls_failed;
     protected SelectionKey            key;
     protected final Buffers           send_buf;       // send messages via gathering writes
     protected final MessageReader     message_reader;
@@ -55,8 +61,16 @@ public class NioConnection extends Connection {
         channel=server.socketFactory().createSocketChannel("jgroups.nio.client");
         channel.configureBlocking(false);
         setSocketParameters(channel.socket());
+        incoming=false;
+        try {
+            tls_channel=server.createTlsChannel(channel, peer_addr, true, this);
+        }
+        catch(RuntimeException | Error ex) {
+            Util.close(channel);
+            throw ex;
+        }
         last_access=getTimestamp(); // last time a message was sent or received (ns)
-        message_reader=new MessageReader(this, channel, 1024, server.useDirectMemory()).maxLength(server.getMaxLength());
+        message_reader=new MessageReader(this, channel, inputChannel(), 1024, server.useDirectMemory()).maxLength(server.getMaxLength());
         peer_addr_reader=new PeerAddressReader(server.useDirectMemory());
         createBuffers();
     }
@@ -66,20 +80,24 @@ public class NioConnection extends Connection {
         this.server=server;
         setSocketParameters(this.channel.socket());
         channel.configureBlocking(false);
+        incoming=true;
+        tls_channel=server.createTlsChannel(channel, null, false, this);
         send_buf=new Buffers(server.maxSendBuffers() *2); // space for actual bufs and length bufs!
         if(!server.usePeerConnections())
             peer_addr=new IpAddress((InetSocketAddress)channel.getRemoteAddress());
         peer_addr_reader=new PeerAddressReader(server.useDirectMemory());
-        message_reader=new MessageReader(this, channel, 1024, server.useDirectMemory()).maxLength(server.getMaxLength());
+        message_reader=new MessageReader(this, channel, inputChannel(), 1024, server.useDirectMemory()).maxLength(server.getMaxLength());
         last_access=getTimestamp(); // last time a message was sent or received (ns)
         createBuffers();
     }
 
     @Override
-    public boolean isConnected() {return channel != null && channel.isConnected();}
+    public boolean isConnected() {return channel != null && channel.isConnected() &&
+      (tls_channel == null || tls_channel.handshakeComplete());}
 
     @Override
-    public boolean isConnectionPending() {return channel != null && channel.isConnectionPending();}
+    public boolean isConnectionPending() {return channel != null && (channel.isConnectionPending() ||
+      tls_channel != null && channel.isOpen() && !tls_channel.handshakeComplete());}
 
     @Override
     public boolean isClosed() {return channel == null || !channel.isOpen();}
@@ -118,23 +136,59 @@ public class NioConnection extends Connection {
 
     protected void connect(Address dest, boolean send_local_addr) throws Exception {
         SocketAddress destAddr=((IpAddress)dest).getSocketAddress();
+        if(tls_channel != null)
+            send_lock.lock();
         try {
             if(!server.deferClientBinding())
                 this.channel.bind(new InetSocketAddress(server.clientBindAddress(), server.clientBindPort()));
             this.key=((NioBaseServer)server).register(channel, OP_CONNECT | OP_READ, this);
+            if(tls_channel != null)
+                ((NioBaseServer)server).trackTls(this);
             boolean success=Util.connect(channel, destAddr);
             if(success || channel.finishConnect())
-                clearSelectionKey(OP_CONNECT);
+                connected();
             if(this.channel.getLocalAddress() != null && this.channel.getLocalAddress().equals(destAddr))
                 throw new IllegalStateException("socket's bind and connect address are the same: " + destAddr);
             if(send_local_addr)
                 sendLocalAddress(server.localAddress());
         }
         catch(Exception t) {
-            close();
+            close(tls_channel == null);
             throw t;
         }
+        finally {
+            if(tls_channel != null)
+                send_lock.unlock();
+        }
     }
+
+    protected void finishConnect() throws Exception {
+        if(tls_channel != null)
+            send_lock.lock();
+        try {
+            // https://issues.redhat.com/browse/JGRP-2727
+            if((channel.isConnectionPending() && channel.finishConnect()) || channel.isConnected())
+                connected();
+        }
+        finally {
+            if(tls_channel != null)
+                send_lock.unlock();
+        }
+    }
+
+    protected void connected() throws Exception {
+        clearSelectionKey(OP_CONNECT);
+        if(tls_channel != null) {
+            tls_channel.beginHandshake();
+            send((Runnable)null);
+        }
+    }
+
+    protected boolean tlsSetupComplete() {
+        return tls_channel.handshakeComplete() && (!incoming || incoming_registered);
+    }
+
+    protected ReadableByteChannel inputChannel() {return tls_channel != null? tls_channel : channel;}
 
     @Override
     public void start() throws Exception {
@@ -164,16 +218,35 @@ public class NioConnection extends Connection {
     public void read() throws Exception {
         for(;;) { // try to receive as many msgs as possible, until no more msgs are ready or the conn is closed
             try {
-                if(!_read())
+                boolean received=_read();
+                if(tls_channel != null && !isClosed())
+                    afterTlsRead();
+                if(!received && (tls_channel == null || !tls_channel.hasBufferedInput() || isClosed()))
                     break;
-                updateLastAccessed();
+                if(received)
+                    updateLastAccessed();
             }
             catch(Exception ex) {
+                if(tls_channel != null && !(ex instanceof EOFException))
+                    tls_failed=true;
                 if(!(ex instanceof SocketException || ex instanceof EOFException || ex instanceof ClosedChannelException))
                     server.log.warn("%s: failed handling message from %s: %s", server.localAddress(), peerAddress(), ex);
                 server.closeConnection(NioConnection.this);
                 return;
             }
+        }
+    }
+
+    protected void afterTlsRead() throws Exception {
+        send_lock.lock();
+        try {
+            if(tls_channel.needsFlush(send_buf.hasRemaining()))
+                send((Runnable)null);
+            else
+                updateTlsInterests(); // a read can change handshake readiness without producing output
+        }
+        finally {
+            send_lock.unlock();
         }
     }
 
@@ -186,15 +259,34 @@ public class NioConnection extends Connection {
     public void close(boolean graceful) throws IOException {
         if(isClosed())
             return;
-        if(graceful && !closed_gracefully)
-            send_buf.add(graceful_close_buf);
-        doClose(); // flushes send_buf
+        if(tls_channel == null) {
+            if(graceful && !closed_gracefully)
+                send_buf.add(graceful_close_buf);
+            doClose(); // flushes send_buf
+            return;
+        }
+        send_lock.lock();
+        try {
+            if(isClosed())
+                return;
+            graceful=graceful && !tls_failed && tls_channel.handshakeComplete();
+            if(graceful) {
+                if(!closed_gracefully)
+                    send_buf.add(graceful_close_buf);
+                flush();
+            }
+            tls_channel.close(graceful && !tls_failed && send_buf.remaining() == 0);
+        }
+        finally {
+            ((NioBaseServer)server).untrackTls(this);
+            send_lock.unlock();
+        }
     }
 
     public void flush() {
         send_lock.lock();
         try {
-            if(send_buf.remaining() > 0) { // try to flush send buffer if it still has pending data to send
+            if(send_buf.remaining() > 0 || tls_channel != null) { // TLS may have pending ciphertext even with an empty send buffer
                 try {send((Runnable)null);} catch(Throwable e) {}
             }
         }
@@ -228,12 +320,20 @@ public class NioConnection extends Connection {
         Receiver   receiver=server.receiver();
 
         if(peer_addr == null) {
-            if((peer_addr=peer_addr_reader.readPeerAddress(channel)) == null)
+            peer_addr=tls_channel == null? peer_addr_reader.readPeerAddress(channel)
+              : peer_addr_reader.readPeerAddress(tls_channel, channel);
+            if(peer_addr == null)
                 return false;
             server.handleIncomingConnection(peer_addr, this);
-            return true;
+            incoming_registered=true;
+            return tls_channel == null || !isClosed();
         }
-        if((msg=message_reader.readMessage()) == null)
+        msg=message_reader.readMessage();
+        if(tls_channel != null && incoming && !incoming_registered && tls_channel.handshakeComplete()) {
+            server.handleIncomingConnection(peer_addr, this);
+            incoming_registered=true;
+        }
+        if(msg == null || tls_channel != null && isClosed())
             return false;
         if(receiver != null)
             receiver.receive(peer_addr, msg);
@@ -247,20 +347,32 @@ public class NioConnection extends Connection {
     protected void send(Runnable add_buf) throws Exception {
         send_lock.lock();
         try {
+            if(tls_failed)
+                throw new ClosedChannelException();
             if(add_buf != null)
                 add_buf.run();
-            boolean success=send_buf.write(channel);
-            if(success)
-                clearSelectionKey(OP_WRITE);
+            if(tls_channel == null) {
+                if(send_buf.write(channel))
+                    clearSelectionKey(OP_WRITE);
+                else {
+                    registerSelectionKey(OP_WRITE);
+                    partialWrite();
+                }
+            }
             else {
-                registerSelectionKey(OP_WRITE);
-                // copy data on partial write as further writes might corrupt data (https://issues.redhat.com/browse/JGRP-1991)
-                if(copy_on_partial_write)
-                    send_buf.copy();
-                partial_writes++;
+                boolean complete=true;
+                if(send_buf.size() == 0)
+                    tls_channel.flush(); // also when send_buf is empty
+                else
+                    complete=send_buf.write(tls_channel, false);
+                if(!complete || tls_channel.hasPendingOutput())
+                    partialWrite();
+                updateTlsInterests();
             }
         }
         catch(Exception ex) {
+            if(tls_channel != null)
+                tls_failed=true;
             if(!(ex instanceof SocketException || ex instanceof EOFException || ex instanceof ClosedChannelException))
                 server.log.error("%s: failed sending message to %s: %s", server.localAddress(), peerAddress(), ex);
             throw ex;
@@ -268,6 +380,34 @@ public class NioConnection extends Connection {
         finally {
             send_lock.unlock();
         }
+    }
+
+    @GuardedBy("send_lock")
+    protected void partialWrite() {
+        // copy data on partial write as further writes might corrupt data (https://issues.redhat.com/browse/JGRP-1991)
+        if(copy_on_partial_write && send_buf.remaining() > 0)
+            send_buf.copy();
+        partial_writes++;
+    }
+
+    @GuardedBy("send_lock")
+    protected synchronized void updateTlsInterests() {
+        NioBaseServer srv=(NioBaseServer)server;
+        srv.tlsProgress(this);
+        if(key == null || !key.isValid())
+            return;
+        int ops=key.interestOps() & OP_CONNECT;
+        if(tls_channel.needsRead())
+            ops|=OP_READ;
+        if(tls_channel.needsWrite(send_buf.hasRemaining()))
+            ops|=OP_WRITE;
+        if(ops != key.interestOps()) {
+            key.interestOps(ops);
+            if(Thread.currentThread() != srv.acceptor)
+                srv.selector.wakeup();
+        }
+        if(Thread.currentThread() != srv.acceptor && tls_channel.hasBufferedInput())
+            srv.resumeTls(this);
     }
 
     @GuardedBy("send_lock")
@@ -383,14 +523,18 @@ public class NioConnection extends Connection {
         // read another 16 bytes, and then parse the address (IPv6).
         // This method might have to be called multiple times until a non-null address is returned
         public Address readPeerAddress(SocketChannel ch) throws IOException {
-            while(ch.isOpen()) {
+            return readPeerAddress(ch, ch);
+        }
+
+        public Address readPeerAddress(ReadableByteChannel input, SocketChannel ch) throws IOException {
+            while(input.isOpen()) {
                 switch(state) {
                     case initial:
                         buffer.clear().limit(IPV4_SIZE);
                         state=State.reading_metadata;
                         break;
                     case reading_metadata:
-                        int num=ch.read(buffer);
+                        int num=input.read(buffer);
                         if(num == -1)
                             throw new EOFException();
                         if(buffer.position() < METADATA_SIZE)
@@ -407,7 +551,7 @@ public class NioConnection extends Connection {
                         break;
                     case metadata_read: // metadata read, read address
                         if(buffer.hasRemaining()) {
-                            num=ch.read(buffer);
+                            num=input.read(buffer);
                             if(num == -1)
                                 throw new EOFException();
                             if(buffer.hasRemaining())

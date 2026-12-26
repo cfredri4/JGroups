@@ -3,16 +3,20 @@ package org.jgroups.protocols;
 
 import org.jgroups.Address;
 import org.jgroups.PhysicalAddress;
+import org.jgroups.annotations.Component;
 import org.jgroups.annotations.ManagedAttribute;
 import org.jgroups.annotations.ManagedOperation;
 import org.jgroups.annotations.Property;
 import org.jgroups.blocks.cs.NioServer;
 import org.jgroups.conf.AttributeType;
+import org.jgroups.util.TLS;
 
+import javax.net.ssl.SSLContext;
 import java.nio.ByteBuffer;
 import java.nio.channels.CancelledKeyException;
 import java.nio.channels.ClosedChannelException;
 import java.util.Collection;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Protocol using TCP/IP to send and receive messages. Contrary to {@link TCP}, TCP_NIO uses non-blocking I/O (NIO),
@@ -27,6 +31,9 @@ import java.util.Collection;
  */
 public class TCP_NIO2 extends BasicTCP {
     protected NioServer server;
+
+    @Component(name="tls",description="Contains the attributes for TLS when enabled=true")
+    protected TLS       tls=new TLS();
 
     @Property(description="The max number of outgoing messages that can get queued for a given peer connection " +
       "(before dropping them). Most messages will get retransmitted; this is mainly used at startup, e.g. to prevent " +
@@ -43,6 +50,9 @@ public class TCP_NIO2 extends BasicTCP {
 
 
     public TCP_NIO2() {}
+
+    public TLS      tls()     {return tls;}
+    public TCP_NIO2 tls(TLS t) {this.tls=t; return this;}
 
     public int      getMaxSendBuffers() {return max_send_buffers;}
     public TCP_NIO2 setMaxSendBuffers(int m) {this.max_send_buffers=m; return this;}
@@ -109,8 +119,13 @@ public class TCP_NIO2 extends BasicTCP {
     }
 
     public void start() throws Exception {
+        SSLContext context=tls.enabled()? tls.getOrCreateContext() : null;
         server=new NioServer(getThreadFactory(), getSocketFactory(), bind_addr, bind_port, bind_port+port_range,
                              external_addr, external_port, recv_buf_size);
+        server.tls(tls, context).tlsTaskExecutor(task -> {
+            if(!getThreadPool().execute(task))
+                throw new RejectedExecutionException("TLS task rejected by the transport thread pool");
+        });
         server.receiver(this)
           .timeService(time_service)
           .socketConnectionTimeout(sock_conn_timeout)

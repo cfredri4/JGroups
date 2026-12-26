@@ -7,6 +7,7 @@ import org.jgroups.util.Util;
 import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.SocketChannel;
 
 /**
@@ -20,6 +21,7 @@ import java.nio.channels.SocketChannel;
  */
 public class MessageReader {
     private final SocketChannel   channel;
+    private final ReadableByteChannel input;
     private ByteBuffer            buffer;
     private int                   readerIndex;
     protected int                 max_length; // max number of bytes to read (JGRP-2523)
@@ -35,8 +37,14 @@ public class MessageReader {
     }
 
     public MessageReader(NioConnection c, SocketChannel channel, int initial_buf_size, boolean use_direct_buffers) {
+        this(c, channel, channel, initial_buf_size, use_direct_buffers);
+    }
+
+    public MessageReader(NioConnection c, SocketChannel channel, ReadableByteChannel input, int initial_buf_size,
+                         boolean use_direct_buffers) {
         this.conn=c;
         this.channel = channel;
+        this.input=input;
         buffer = use_direct_buffers? ByteBuffer.allocateDirect(initial_buf_size) : ByteBuffer.allocate(initial_buf_size);
     }
 
@@ -91,7 +99,7 @@ public class MessageReader {
     }
 
     private boolean fillBuffer() throws IOException {
-        int bytesRead = channel.read(buffer);
+        int bytesRead = input.read(buffer);
         if (bytesRead == -1) {
             throw new EOFException();
         }

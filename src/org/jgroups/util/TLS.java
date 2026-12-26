@@ -6,21 +6,24 @@ import org.jgroups.conf.PropertyConverter;
 
 import javax.net.ssl.SNIMatcher;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
+import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
 /**
- * Component to configure TLS in protocols ({@link org.jgroups.protocols.TCP} and {@link org.jgroups.protocols.TUNNEL}).
+ * Component to configure TLS in protocols ({@link org.jgroups.protocols.TCP}, {@link org.jgroups.protocols.TCP_NIO2}
+ * and {@link org.jgroups.protocols.TUNNEL}).
  * @author Bela Ban
  * @since  5.2.15
  */
 public class TLS implements Lifecycle {
 
-    @Property(description="Enables TLS; when true, SSL sockets will be used instead of regular sockets")
+    @Property(description="Enables TLS on transport connections")
     protected boolean          enabled;
 
     @Property(description="One or more TLS protocol names to use, e.g. TLSv1.3. Setting this requires " +
@@ -145,6 +148,32 @@ public class TLS implements Lifecycle {
           .watcher(watcher)
           .build()
           .sslContext();
+    }
+
+    public SSLContext getOrCreateContext() {return ssl_context != null? ssl_context : createContext();}
+
+    /** Creates an engine for an NIO connection. The context is shared, but engines are per connection. */
+    public SSLEngine createEngine(SSLContext context, InetSocketAddress peer, boolean client_mode) {
+        SSLEngine engine=client_mode? context.createSSLEngine(peer.getHostString(), peer.getPort())
+          : context.createSSLEngine();
+        engine.setUseClientMode(client_mode);
+        SSLParameters params=engine.getSSLParameters();
+        if(protocols != null)
+            params.setProtocols(protocols);
+        if(cipher_suites != null)
+            params.setCipherSuites(cipher_suites);
+        if(named_groups != null)
+            applyNamedGroups(params, named_groups);
+        if(!client_mode) {
+            params.setSNIMatchers(sni_matchers);
+            switch(client_auth) {
+                case NEED: params.setNeedClientAuth(true); break;
+                case WANT: params.setWantClientAuth(true); break;
+                default:   params.setWantClientAuth(false); break;
+            }
+        }
+        engine.setSSLParameters(params);
+        return engine;
     }
 
     public SocketFactory createSocketFactory() {

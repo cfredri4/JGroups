@@ -227,6 +227,11 @@ public class Buffers implements Iterable<ByteBuffer> {
      * @throws Exception Thrown if the write failed
      */
     public boolean write(GatheringByteChannel ch) throws Exception {
+        return write(ch, true);
+    }
+
+    /** TLS failures must be propagated rather than treated as partial writes. */
+    public boolean write(GatheringByteChannel ch, boolean ignore_io_exception) throws Exception {
         int num_buffers_to_write=size();
         if(num_buffers_to_write == 0)
             return true;
@@ -238,8 +243,10 @@ public class Buffers implements Iterable<ByteBuffer> {
             catch(ClosedChannelException closed_ex) {
                 throw closed_ex;
             }
-            catch(NotYetConnectedException | IOException others) {
-                ; // ignore, we'll queue writes up to Buffers.capacity
+            catch(NotYetConnectedException | IOException ex) {
+                if(!ignore_io_exception)
+                    throw ex;
+                // ignore, we'll queue writes up to Buffers.capacity
             }
         }
         return nullData();

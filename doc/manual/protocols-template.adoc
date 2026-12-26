@@ -1901,12 +1901,14 @@ members such that a non-member cannot understand them.
 [[TLS]]
 ==== Transport level security (TLS)
 TLS can be enabled in selected transports to authenticate peers and encrypt/decrypt traffic. It is currently
-available in `TCP` and `TUNNEL`.
+available in `TCP`, `TCP_NIO2` and `TUNNEL`.
 
-NOTE: For `UDP` and `TCP_NIO2` -> use <<SYM_ENCRYPT>> or <<ASYM_ENCRYPT>> with <<SSL_KEY_EXCHANGE>>.
+NOTE: For `UDP` use <<SYM_ENCRYPT>> or <<ASYM_ENCRYPT>> with <<SSL_KEY_EXCHANGE>>.
 
-When TLS is enabled, an SSLSocketFactory will be installed in the transport, which creates `SSLSockets` instead of
-`Sockets` and `SSLServerSockets` instead of `ServerSockets`.
+When TLS is enabled in `TCP` or `TUNNEL`, an SSLSocketFactory will be installed in the transport, which creates
+`SSLSockets` instead of `Sockets` and `SSLServerSockets` instead of `ServerSockets`. `TCP_NIO2` uses an `SSLEngine`
+per connection to secure the socket channels created by its existing socket factory. Its non-blocking TLS handshake
+and peer address exchange are bounded by `sock_conn_timeout` when it is positive.
 
 The following steps explain how to enable TLS in `TCP`:
 
@@ -1929,9 +1931,9 @@ configuration below
 />
 ----
 
-The same XML snippet also works for `TUNNEL`.
+The same XML snippet also works for `TCP_NIO2` and `TUNNEL`.
 
-For configuration details look at <<TCP>> or <<TUNNEL>>.
+For configuration details look at <<TCP>>, <<TCP_NIO2>> or <<TUNNEL>>.
 
 NOTE: When TLS is used, <<SSL_KEY_EXCHANGE>> is not needed with <<ASYM_ENCRYPT>>; the former is required for key
 exchange in <<ASYM_ENCRYPT>>. However, because TLS already provides authenticated and encrypted communication,
