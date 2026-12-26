@@ -111,13 +111,10 @@ public class Digest implements SizeStreamable, Iterable<Digest.Entry>, Construct
     public boolean equals(Object obj) {
         if(this == obj)
             return true;
+        if(!(obj instanceof Digest))
+            return false;
         Digest other=(Digest)obj;
-         // return Arrays.equals(members, other.members) && Arrays.equals(seqnos,other.seqnos);
-
-        boolean same_mbrs=Arrays.equals(members, other.members);
-        boolean same_seqnos=Arrays.equals(seqnos, other.seqnos);
-
-        return same_mbrs && same_seqnos;
+        return Arrays.equals(members, other.members) && Arrays.equals(seqnos, other.seqnos);
     }
 
     /**

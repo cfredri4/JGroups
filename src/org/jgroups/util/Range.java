@@ -28,9 +28,8 @@ public class Range implements SizeStreamable, Comparable<Range> {
 
 
     public int compareTo(Range other) {
-        if(low == other.low && high == other.high)
-            return 0;
-        return low < other.low? -1 : 1;
+        int rc=Long.compare(low, other.low);
+        return rc != 0? rc : Long.compare(high, other.high);
     }
 
     public int hashCode() {
@@ -38,8 +37,7 @@ public class Range implements SizeStreamable, Comparable<Range> {
     }
 
     public boolean equals(Object obj) {
-        Range other=(Range)obj;
-        return compareTo(other) == 0;
+        return obj instanceof Range && compareTo((Range)obj) == 0;
     }
 
 

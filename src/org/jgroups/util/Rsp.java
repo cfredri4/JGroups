@@ -103,8 +103,7 @@ public class Rsp<T> {
     }
 
     public boolean equals(Object obj) {
-        Rsp<T> other=(Rsp<T>)obj;
-        return Objects.equals(value, other.value);
+        return obj instanceof Rsp && Objects.equals(value, ((Rsp<?>)obj).value);
     }
 
     public String toString() {
