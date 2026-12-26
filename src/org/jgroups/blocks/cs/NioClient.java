@@ -74,9 +74,18 @@ public class NioClient extends NioBaseServer implements Client {
 
     @Override
     public void stop() {
-        super.stop();
-        if(running.compareAndSet(true, false))
-            Util.close(selector,conn); // closing the selector also stops the acceptor thread
+        doStop(true);
+    }
+
+    @Override
+    public void closeConnection(Connection c, boolean notify) {
+        try {
+            super.closeConnection(c, notify);
+        }
+        finally {
+            if(c == conn)
+                stop();
+        }
     }
 
     public void close(boolean graceful) throws IOException {
@@ -137,10 +146,12 @@ public class NioClient extends NioBaseServer implements Client {
         super.stop();
         if(running.compareAndSet(true, false)) {
             Util.close(selector); // closing the selector also stops the acceptor thread
-            try {
-                conn.close(graceful);
-            }
-            catch(IOException ignored) {
+            if(conn != null) {
+                try {
+                    conn.close(graceful);
+                }
+                catch(IOException ignored) {
+                }
             }
         }
     }
