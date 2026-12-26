@@ -629,17 +629,14 @@ public abstract class BaseServer implements Closeable, ConnectionListener {
 
         public void close() throws IOException {stop();}
 
-        public synchronized boolean isAlive() {return thread != null && thread.isDaemon();}
+        public synchronized boolean isAlive() {return thread != null && thread.isAlive();}
 
         public void run() {
             while(!Thread.currentThread().isInterrupted()) {
-                for(Iterator<Entry<Address,Connection>> it=conns.entrySet().iterator();it.hasNext();) {
-                    Entry<Address,Connection> entry=it.next();
+                for(Entry<Address,Connection> entry: conns.entrySet()) {
                     Connection c=entry.getValue();
-                    if(c.isExpired(System.nanoTime())) {
+                    if(c.isExpired(c.getTimestamp()) && conns.remove(entry.getKey(), c))
                         Util.close(c);
-                        it.remove();
-                    }
                 }
                 Util.sleep(reaperInterval);
             }           

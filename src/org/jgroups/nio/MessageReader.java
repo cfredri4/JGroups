@@ -95,6 +95,8 @@ public class MessageReader {
         if (bytesRead == -1) {
             throw new EOFException();
         }
+        if(bytesRead > 0 && conn != null)
+            conn.updateLastAccessed();
         return bytesRead > 0;
     }
 

@@ -17,7 +17,7 @@ public abstract class Connection implements Closeable {
     public static final int    GRACEFUL_CLOSE=-5;
     protected BaseServer       server;
     protected Address          peer_addr;             // address of the 'other end' of the connection
-    protected long             last_access;           // timestamp of the last access to this connection (read or write)
+    protected volatile long    last_access;           // timestamp of the last access to this connection (read or write)
     protected volatile boolean closed_gracefully;     // set when a length of GRACEFUL_CLOSE has been received
     protected final Lock       send_lock=new ReentrantLock(); // serialize send()
 

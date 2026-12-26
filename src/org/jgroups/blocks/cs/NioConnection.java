@@ -160,6 +160,11 @@ public class NioConnection extends Connection {
         send(() -> addBuffers(bufs));
     }
 
+    @Override
+    public void updateLastAccessed() {
+        super.updateLastAccessed();
+    }
+
     /** Read the length first, then the actual data. This method is not reentrant and access must be synchronized */
     public void read() throws Exception {
         for(;;) { // try to receive as many msgs as possible, until no more msgs are ready or the conn is closed
@@ -249,7 +254,10 @@ public class NioConnection extends Connection {
         try {
             if(add_buf != null)
                 add_buf.run();
+            int remaining=server.connExpireTime() > 0? send_buf.remaining() : 0;
             boolean success=send_buf.write(channel);
+            if(remaining > 0 && send_buf.remaining() < remaining)
+                updateLastAccessed();
             if(success)
                 clearSelectionKey(OP_WRITE);
             else {
