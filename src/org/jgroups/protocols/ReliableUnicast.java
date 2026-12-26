@@ -492,7 +492,7 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
         }
 
         int   size=batch.size();
-        short highest_conn_id=0;
+        short highest_conn_id=-1;
         long  lowest_seqno=-1; // -1 means uninitialized (first: 1)
         boolean first_seqno=false;
         Map<Short,List<LongTuple<Message>>> msgs=new ConcurrentHashMap<>();
@@ -506,7 +506,8 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
                 handleUpEvent(msg.getSrc(), msg, hdr);
                 continue;
             }
-            highest_conn_id=max(hdr.conn_id, highest_conn_id);
+            if(highest_conn_id < 0 || isNewerConnectionId(hdr.conn_id, highest_conn_id))
+                highest_conn_id=hdr.conn_id;
             if(lowest_seqno < 0) {
                 lowest_seqno=hdr.seqno;
                 first_seqno=hdr.first;
@@ -535,14 +536,12 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
             first_seqno=tuple.val2();
         }
 
-        ReceiverEntry entry=getReceiverEntry(sender, lowest_seqno, first_seqno, highest_conn_id, batch.dest());
+        ReceiverEntry entry=getReceiverEntry(sender, highest_conn_id);
+        if(entry == null)
+            entry=_getReceiverEntry(sender, lowest_seqno, first_seqno, highest_conn_id, batch.dest(),
+                                    () -> cacheMessages(sender, list));
         if(entry == null) {
-            if(!list.isEmpty()) {
-                for(LongTuple<Message> tuple: list) {
-                    msg_cache.add(sender, tuple.getVal2());
-                    log.trace("%s: cached %s#%d", local_addr, sender, tuple.getVal1());
-                }
-            }
+            // Messages awaiting the first sequence number have already been cached.
             return;
         }
         boolean added_queued_msgs=false;
@@ -784,12 +783,11 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
      * add message. Set e.received_msgs to the new window. Else just add the message.
      */
     protected void handleDataReceived(final Address sender, long seqno, short conn_id,  boolean first, final Message msg) {
-        ReceiverEntry entry=getReceiverEntry(sender, seqno, first, conn_id, msg.dest());
-        if(entry == null) {
-            msg_cache.add(sender, msg);
-            log.trace("%s: cached %s#%d", local_addr, sender, seqno);
+        ReceiverEntry entry=getReceiverEntry(sender, conn_id);
+        if(entry == null)
+            entry=_getReceiverEntry(sender, seqno, first, conn_id, msg.dest(), () -> cacheMessage(sender, seqno, msg));
+        if(entry == null)
             return;
-        }
         if(!msg_cache.isEmpty()) { // quick and dirty check
             Collection<Message> queued_msgs=msg_cache.drain(sender);
             if(queued_msgs != null)
@@ -811,6 +809,16 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
             deliverMessage(msg, sender, seqno);
         if(needToSendAck(entry, 1))
             sendAck(sender, entry, msg.dest());
+    }
+
+    protected void cacheMessage(Address sender, long seqno, Message msg) {
+        msg_cache.add(sender, msg);
+        log.trace("%s: cached %s#%d", local_addr, sender, seqno);
+    }
+
+    protected void cacheMessages(Address sender, List<LongTuple<Message>> msgs) {
+        for(LongTuple<Message> tuple: msgs)
+            cacheMessage(sender, tuple.getVal1(), tuple.getVal2());
     }
 
     protected void addQueuedMessages(final Address sender, final ReceiverEntry entry, Collection<Message> queued_msgs) {
@@ -939,11 +947,14 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
         return sb.toString();
     }
 
-    protected ReceiverEntry getReceiverEntry(Address sender, long seqno, boolean first, short conn_id, Address real_dest) {
+    protected ReceiverEntry getReceiverEntry(Address sender, short conn_id) {
         ReceiverEntry entry=recv_table.get(sender);
-        if(entry != null && entry.connId() == conn_id)
-            return entry;
-        return _getReceiverEntry(sender, seqno, first, conn_id, real_dest);
+        return entry != null && entry.connId() == conn_id? entry : null;
+    }
+
+    protected ReceiverEntry getReceiverEntry(Address sender, long seqno, boolean first, short conn_id, Address real_dest) {
+        ReceiverEntry entry=getReceiverEntry(sender, conn_id);
+        return entry != null? entry : _getReceiverEntry(sender, seqno, first, conn_id, real_dest);
     }
 
     // public for unit testing - don't use in app code!
@@ -953,6 +964,12 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
 
     // public for unit testing - don't use in app code!
     public ReceiverEntry _getReceiverEntry(Address sender, long seqno, boolean first, short conn_id, Address real_dest) {
+        return _getReceiverEntry(sender, seqno, first, conn_id, real_dest, null);
+    }
+
+    /** Caches messages only when the first message of the connection is missing, before requesting it. */
+    protected ReceiverEntry _getReceiverEntry(Address sender, long seqno, boolean first, short conn_id, Address real_dest,
+                                              Runnable cache_msgs) {
         ReceiverEntry entry;
         recv_table_lock.lock();
         try {
@@ -961,13 +978,15 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
                 if(first)
                     return createReceiverEntry(sender, seqno, conn_id, real_dest);
                 else {
+                    if(cache_msgs != null)
+                        cache_msgs.run();
                     recv_table_lock.unlock();
-                    sendRequestForFirstSeqno(sender, real_dest); // drops the message and returns (see below)
+                    sendRequestForFirstSeqno(sender, real_dest);
                     return null;
                 }
             }
             // entry != null
-            return compareConnIds(conn_id, entry.connId(), first, entry, sender, seqno, real_dest);
+            return compareConnIds(conn_id, entry.connId(), first, entry, sender, seqno, real_dest, cache_msgs);
         }
         finally {
             if(recv_table_lock.isHeldByCurrentThread())
@@ -977,9 +996,14 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
 
     protected ReceiverEntry compareConnIds(short other, short mine, boolean first, ReceiverEntry e,
                                            Address sender, long seqno, Address real_dest) {
+        return compareConnIds(other, mine, first, e, sender, seqno, real_dest, null);
+    }
+
+    protected ReceiverEntry compareConnIds(short other, short mine, boolean first, ReceiverEntry e,
+                                           Address sender, long seqno, Address real_dest, Runnable cache_msgs) {
         if(other == mine)
             return e;
-        if(other < mine)
+        if(!isNewerConnectionId(other, mine))
             return null;
         // other_conn_id > my_conn_id
         if(first) {
@@ -989,8 +1013,10 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
         }
         else {
             log.trace("%s: other conn_id (%d) > mine (%d) (!first); asking for first message", local_addr, other, mine);
+            if(cache_msgs != null)
+                cache_msgs.run();
             recv_table_lock.unlock();
-            sendRequestForFirstSeqno(sender, real_dest); // drops the message and returns (see below)
+            sendRequestForFirstSeqno(sender, real_dest);
             return null;
         }
     }
@@ -1446,6 +1472,12 @@ public abstract class ReliableUnicast extends Protocol implements AgeOutCache.Ha
         return Stream.of(entries).flatMap(Collection::stream)
           .map(entry -> entry.buf).filter(Objects::nonNull)
           .mapToInt(func).sum();
+    }
+
+    /** Connection IDs are non-negative shorts and wrap at Short.MAX_VALUE. */
+    protected static boolean isNewerConnectionId(short other, short mine) {
+        int distance=(other - mine) & Short.MAX_VALUE;
+        return distance > 0 && distance < (Short.MAX_VALUE+1)/2;
     }
 
     protected static short max(short a, short b) {return (a >= b) ? a : b;}
