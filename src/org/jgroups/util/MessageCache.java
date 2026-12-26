@@ -20,8 +20,12 @@ public class MessageCache {
     protected static final Function<Address, Queue<Message>> FUNC=__ -> new ConcurrentLinkedQueue<>();
 
     public MessageCache add(Address sender, Message msg) {
-        Queue<Message> list=map.computeIfAbsent(sender, FUNC);
-        list.add(msg);
+        map.compute(sender, (key, list) -> {
+            if(list == null)
+                list=FUNC.apply(key);
+            list.add(msg);
+            return list;
+        });
         return this;
     }
 
