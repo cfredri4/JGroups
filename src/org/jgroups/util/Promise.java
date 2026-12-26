@@ -31,13 +31,10 @@ public class Promise<T> {
      * @throws TimeoutException If a timeout occurred (implies that timeout > 0)
      */
     public T getResultWithTimeout(long timeout) throws TimeoutException {
-        return _getResultWithTimeout(timeout);
+        return getResultWithTimeout(timeout, false);
     }
 
     public T getResultWithTimeout(long timeout, boolean reset) throws TimeoutException {
-        if(!reset)
-            return _getResultWithTimeout(timeout);
-
         // the lock is acquired because we want to get the result and reset the promise in the same lock scope; if we had
         // to re-acquire the lock for reset(), some other thread could possibly set a new result before reset() is called !
         lock.lock();
@@ -45,7 +42,8 @@ public class Promise<T> {
             return _getResultWithTimeout(timeout);
         }
         finally {
-            reset();
+            if(reset)
+                reset();
             lock.unlock();
         }
     }
