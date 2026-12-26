@@ -24,6 +24,7 @@ import static java.nio.channels.SelectionKey.OP_READ;
  */
 public class NioServer extends NioBaseServer {
     protected ServerSocketChannel channel;  // used to accept connections from peers
+    protected int                 peer_addr_read_timeout=2000; // ms; 0 disables the deadline
 
 
 
@@ -78,6 +79,8 @@ public class NioServer extends NioBaseServer {
 
 
     public ServerSocketChannel getChannel() {return channel;}
+    public int                 peerAddressReadTimeout()      {return peer_addr_read_timeout;}
+    public NioServer           peerAddressReadTimeout(int t) {peer_addr_read_timeout=t; return this;}
 
 
     @Override
@@ -90,8 +93,10 @@ public class NioServer extends NioBaseServer {
             SelectionKey client_key=client_channel.register(selector, OP_READ, conn);
             conn.key(client_key); // we need to set the selection key of the client channel *not* the server channel
             Address peer_addr=conn.peerAddress();
-            if(use_peer_connections)
+            if(use_peer_connections) {
+                setConnectionDeadline(conn, peer_addr_read_timeout);
                 return;
+            }
 
             handleIncomingConnection(peer_addr, conn);
         }
@@ -124,7 +129,20 @@ public class NioServer extends NioBaseServer {
     }
 
     protected void acceptorDone() {
-        Util.close(selector); // closing the selector also stops the acceptor thread
+        reg_lock.lock();
+        try {
+            if(selector.isOpen()) {
+                // Incomplete peer-address reads are registered with the selector, but not yet in conns.
+                for(SelectionKey key: selector.keys())
+                    if(key.channel() instanceof SocketChannel ch)
+                        Util.close(ch);
+                Util.close(selector);
+            }
+            connection_deadlines.clear();
+        }
+        finally {
+            reg_lock.unlock();
+        }
         socket_factory.close(channel);
     }
 }

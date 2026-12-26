@@ -121,10 +121,9 @@ public class NioConnection extends Connection {
         try {
             if(!server.deferClientBinding())
                 this.channel.bind(new InetSocketAddress(server.clientBindAddress(), server.clientBindPort()));
-            this.key=((NioBaseServer)server).register(channel, OP_CONNECT | OP_READ, this);
-            boolean success=Util.connect(channel, destAddr);
-            if(success || channel.finishConnect())
-                clearSelectionKey(OP_CONNECT);
+            boolean connected=Util.connect(channel, destAddr) || channel.finishConnect();
+            // The selector owns completion of pending connects once the channel is registered.
+            this.key=((NioBaseServer)server).register(channel, connected? OP_READ : OP_CONNECT | OP_READ, this);
             if(this.channel.getLocalAddress() != null && this.channel.getLocalAddress().equals(destAddr))
                 throw new IllegalStateException("socket's bind and connect address are the same: " + destAddr);
             if(send_local_addr)
@@ -230,6 +229,7 @@ public class NioConnection extends Connection {
         if(peer_addr == null) {
             if((peer_addr=peer_addr_reader.readPeerAddress(channel)) == null)
                 return false;
+            ((NioBaseServer)server).clearConnectionDeadline(this);
             server.handleIncomingConnection(peer_addr, this);
             return true;
         }
@@ -299,8 +299,13 @@ public class NioConnection extends Connection {
     }
 
     protected void doClose() {
-        flush();
-        Util.close(channel);
+        try {
+            flush();
+            Util.close(channel);
+        }
+        finally {
+            ((NioBaseServer)server).clearConnectionDeadline(this);
+        }
     }
 
     protected void setSocketParameters(Socket client_sock) throws SocketException {

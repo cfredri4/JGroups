@@ -117,6 +117,7 @@ public class TCP_NIO2 extends BasicTCP {
           .tcpNodelay(tcp_nodelay).linger(linger)
           .clientBindAddress(client_bind_addr).clientBindPort(client_bind_port).deferClientBinding(defer_client_bind_addr)
           .log(this.log).logDetails(log_details);
+        server.peerAddressReadTimeout(peer_addr_read_timeout);
         server.maxSendBuffers(max_send_buffers).useDirectMemory(this.use_direct_memory).usePeerConnections(true);
         server.copyOnPartialWrite(this.copy_on_partial_write).readerIdleTime(this.reader_idle_time)
           .addConnectionListener(this);

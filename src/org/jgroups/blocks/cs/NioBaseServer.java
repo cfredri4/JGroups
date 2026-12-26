@@ -10,6 +10,8 @@ import org.jgroups.util.ThreadFactory;
 import java.nio.channels.*;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -23,6 +25,8 @@ public abstract class NioBaseServer extends BaseServer {
     protected Thread            acceptor; // the thread which calls select() in a loop
     protected final Lock        reg_lock=new ReentrantLock(); // for OP_CONNECT registrations
     protected volatile boolean  registration; // set to true after a registration; the acceptor sets it back to false
+    // Only unfinished connects and peer-address reads with a timeout are tracked here (nanoTime deadlines).
+    protected final Map<NioConnection,Long> connection_deadlines=new ConcurrentHashMap<>();
 
     @ManagedAttribute(description="Max number of send buffers. Changing this value affects new buffers only",writable=true)
     protected int               max_send_buffers=12; // size of send buffer array, will be doubled
@@ -102,11 +106,50 @@ public abstract class NioBaseServer extends BaseServer {
         try {
             registration=true;
             selector.wakeup(); // needed because registration will block until selector.select() returns
-            return ch.register(selector, interest_ops, conn);
+            SelectionKey key=ch.register(selector, interest_ops, conn);
+            // Publish the key and deadline before the acceptor can process the registration.
+            conn.key(key);
+            if((interest_ops & SelectionKey.OP_CONNECT) != 0)
+                setConnectionDeadline(conn, socketConnectionTimeout());
+            return key;
         }
         finally {
             reg_lock.unlock();
         }
+    }
+
+    protected void setConnectionDeadline(NioConnection conn, int timeout) {
+        if(timeout > 0) {
+            connection_deadlines.put(conn, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout));
+            selector.wakeup(); // select() may be waiting indefinitely or for a later deadline
+        }
+    }
+
+    protected void clearConnectionDeadline(NioConnection conn) {
+        connection_deadlines.remove(conn);
+    }
+
+    /** Closes expired connections and returns the time in nanoseconds until the next deadline, if any. */
+    protected long checkConnectionDeadlines() {
+        if(connection_deadlines.isEmpty())
+            return Long.MAX_VALUE;
+        long now=System.nanoTime(), next=Long.MAX_VALUE;
+        for(Map.Entry<NioConnection,Long> entry: connection_deadlines.entrySet()) {
+            NioConnection conn=entry.getKey();
+            long remaining=entry.getValue() - now;
+            if(conn.isClosed())
+                connection_deadlines.remove(conn, entry.getValue());
+            else if(remaining <= 0) {
+                if(connection_deadlines.remove(conn, entry.getValue())) {
+                    log.trace("%s: connection to %s timed out", local_addr, conn.peerAddress());
+                    closeConnection(conn, conn.peerAddress() != null);
+                }
+            }
+            else
+                next=Math.min(next, remaining);
+        }
+        // Account for time spent closing timed-out connections before entering select().
+        return next == Long.MAX_VALUE? next : Math.max(0, next - (System.nanoTime() - now));
     }
 
     @Override
@@ -125,6 +168,15 @@ public abstract class NioBaseServer extends BaseServer {
     protected class Acceptor implements Runnable {
 
         public void run() {
+            try {
+                runLoop();
+            }
+            finally {
+                acceptorDone();
+            }
+        }
+
+        protected void runLoop() {
             Iterator<SelectionKey> it=null;
             while(running.get() && doSelect()) {
                 try {
@@ -145,6 +197,7 @@ public abstract class NioBaseServer extends BaseServer {
                             SocketChannel ch=(SocketChannel)key.channel();
                             // https://issues.redhat.com/browse/JGRP-2727
                             if((ch.isConnectionPending() && ch.finishConnect()) || ch.isConnected()) {
+                                clearConnectionDeadline(conn);
                                 conn.clearSelectionKey(SelectionKey.OP_CONNECT);
                             }
                         }
@@ -166,13 +219,14 @@ public abstract class NioBaseServer extends BaseServer {
                     }
                 }
             }
-            acceptorDone();
         }
 
 
         protected boolean doSelect() {
             try {
-                int num=selector.select();
+                long timeout=checkConnectionDeadlines();
+                int num=timeout == Long.MAX_VALUE? selector.select() :
+                  timeout == 0? selector.selectNow() : selector.select(TimeUnit.NANOSECONDS.toMillis(timeout) +1);
                 num_selects++;
                 checkforPendingRegistrations();
                 return num >= 0;
