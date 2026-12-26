@@ -17,6 +17,8 @@ import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -74,7 +76,8 @@ public class MERGE3 extends Protocol {
     // hashmap to keep track of view-id sent in INFO messages. Keys=senders, values = ViewId sent
     protected final Map<Address,ViewId>     views=new HashMap<>();
 
-    protected final ResponseCollector<View> view_rsps=new ResponseCollector<>();
+    protected final AtomicLong                   view_request_id=new AtomicLong();
+    protected final AtomicReference<ViewRequest> view_request=new AtomicReference<>();
 
     protected boolean                       transport_supports_multicasting=true;
 
@@ -320,20 +323,24 @@ public class MERGE3 extends Protocol {
         Address sender=msg.getSrc();
         switch(hdr.type) {
             case INFO:
-                addInfo(sender, hdr.view_id, hdr.logical_name, hdr.physical_addr);
+                addInfo(sender, hdr.view_or_request_id, hdr.logical_name, hdr.physical_addr);
                 break;
             case VIEW_REQ:
                 View viewToSend=view;
                 Message view_rsp=new BytesMessage(sender).setFlag(Message.TransientFlag.DONT_BLOCK)
-                  .putHeader(getId(), MergeHeader.createViewResponse()).setArray(marshal(viewToSend));
+                  .putHeader(getId(), MergeHeader.createViewResponse(hdr.view_or_request_id)).setArray(marshal(viewToSend));
                 log.trace("%s: sending view rsp: %s", local_addr, viewToSend);
                 down_prot.down(view_rsp);
                 break;
             case VIEW_RSP:
+                ViewRequest request=view_request.get();
+                // Accept null IDs from members that do not yet correlate view responses.
+                if(request == null || (hdr.view_or_request_id != null && !request.id().equals(hdr.view_or_request_id)))
+                    break;
                 View tmp_view=readView(msg.getArray(), msg.getOffset(), msg.getLength());
                 log.trace("%s: received view rsp from %s: %s", local_addr, msg.getSrc(), tmp_view);
                 if(tmp_view != null)
-                    view_rsps.add(sender, tmp_view);
+                    request.responses().add(sender, tmp_view);
                 break;
             default:
                 log.error("Type %s not known", hdr.type);
@@ -434,7 +441,7 @@ public class MERGE3 extends Protocol {
         public void run() {
             try {
                 MergeHeader hdr=createInfo();
-                addInfo(local_addr, hdr.view_id, hdr.logical_name, hdr.physical_addr);
+                addInfo(local_addr, hdr.view_or_request_id, hdr.logical_name, hdr.physical_addr);
                 if(!differentViewIds()) {
                     if(log.isTraceEnabled())
                         log.trace("%s: found no inconsistent views: %s", local_addr, dumpViews());
@@ -469,23 +476,7 @@ public class MERGE3 extends Protocol {
                 log.trace("%s: reduced %d coords to %d", local_addr, old_size, max_participants_in_merge);
             }
 
-            // grab views from all members in coords
-            view_rsps.reset(coords);
-            for(Address target: coords) {
-                if(target.equals(local_addr)) {
-                    if(view != null)
-                        view_rsps.add(local_addr, view);
-                    continue;
-                }
-                Message view_req=new EmptyMessage(target).putHeader(getId(), MergeHeader.createViewRequest());
-                down_prot.down(view_req);
-            }
-            view_rsps.waitForAllResponses(check_interval / 10);
-            Map<Address,View> results=view_rsps.getResults();
-            log.trace("%s: got all results: %s", local_addr, results);
-            Map<Address,View> merge_views=new HashMap<>();
-            results.entrySet().stream().filter(entry -> entry.getValue() != null).forEach(entry -> merge_views.put(entry.getKey(), entry.getValue()));
-            view_rsps.reset();
+            Map<Address,View> merge_views=fetchViews(coords);
 
             if(merge_views.size() >= 2) {
                 Collection<View> tmp_views=merge_views.values();
@@ -501,6 +492,35 @@ public class MERGE3 extends Protocol {
                 log.trace("%s: %d merged views. Nothing to do", local_addr, merge_views.size());
         }
 
+        protected Map<Address,View> fetchViews(Collection<Address> coords) {
+            ViewId id=new ViewId(local_addr, view_request_id.incrementAndGet());
+            ResponseCollector<View> view_rsps=new ResponseCollector<>(coords);
+            ViewRequest request=new ViewRequest(id, view_rsps);
+            if(!view_request.compareAndSet(null, request))
+                return Collections.emptyMap(); // another check is collecting views
+            try {
+                for(Address target: coords) {
+                    if(target.equals(local_addr)) {
+                        if(view != null)
+                            view_rsps.add(local_addr, view);
+                        continue;
+                    }
+                    Message view_req=new EmptyMessage(target).putHeader(getId(), MergeHeader.createViewRequest(id));
+                    down_prot.down(view_req);
+                }
+                view_rsps.waitForAllResponses(check_interval / 10);
+                Map<Address,View> results=view_rsps.getResults();
+                log.trace("%s: got all results: %s", local_addr, results);
+                Map<Address,View> merge_views=new HashMap<>();
+                results.entrySet().stream().filter(entry -> entry.getValue() != null)
+                  .forEach(entry -> merge_views.put(entry.getKey(), entry.getValue()));
+                return merge_views;
+            }
+            finally {
+                view_request.compareAndSet(request, null);
+            }
+        }
+
         public long nextInterval() {
             return check_interval;
         }
@@ -512,9 +532,13 @@ public class MERGE3 extends Protocol {
     }
 
 
+    protected record ViewRequest(ViewId id, ResponseCollector<View> responses) {
+    }
+
+
     public static class MergeHeader extends Header {
         protected Type                        type=Type.INFO;
-        protected ViewId                      view_id;
+        protected ViewId                      view_or_request_id;
         protected String                      logical_name;
         protected PhysicalAddress             physical_addr;
 
@@ -527,16 +551,24 @@ public class MERGE3 extends Protocol {
         }
 
         public static MergeHeader createViewRequest() {
-            return new MergeHeader(Type.VIEW_REQ, null, null, null);
+            return createViewRequest(null);
+        }
+
+        public static MergeHeader createViewRequest(ViewId request_id) {
+            return new MergeHeader(Type.VIEW_REQ, request_id, null, null);
         }
 
         public static MergeHeader createViewResponse() {
-            return new MergeHeader(Type.VIEW_RSP, null, null, null);
+            return createViewResponse(null);
         }
 
-        protected MergeHeader(Type type, ViewId view_id, String logical_name, PhysicalAddress physical_addr) {
+        public static MergeHeader createViewResponse(ViewId request_id) {
+            return new MergeHeader(Type.VIEW_RSP, request_id, null, null);
+        }
+
+        protected MergeHeader(Type type, ViewId view_or_request_id, String logical_name, PhysicalAddress physical_addr) {
             this.type=type;
-            this.view_id=view_id;
+            this.view_or_request_id=view_or_request_id;
             this.logical_name=logical_name;
             this.physical_addr=physical_addr;
         }
@@ -546,7 +578,7 @@ public class MERGE3 extends Protocol {
         @Override
         public int serializedSize() {
             int retval=Global.BYTE_SIZE; // for the type
-            retval+=Util.size(view_id);
+            retval+=Util.size(view_or_request_id);
             retval+=Global.BYTE_SIZE;     // presence byte for logical_name
             if(logical_name != null)
                 retval+=logical_name.length() +2;
@@ -557,7 +589,7 @@ public class MERGE3 extends Protocol {
         @Override
         public void writeTo(DataOutput outstream) throws IOException {
             outstream.writeByte(type.ordinal()); // a byte if ok as we only have 3 types anyway
-            Util.writeViewId(view_id,outstream);
+            Util.writeViewId(view_or_request_id,outstream);
             Bits.writeString(logical_name,outstream);
             Util.writeAddress(physical_addr, outstream);
         }
@@ -565,14 +597,16 @@ public class MERGE3 extends Protocol {
         @Override
         public void readFrom(DataInput instream) throws IOException, ClassNotFoundException {
             type=Type.values()[instream.readByte()];
-            view_id=Util.readViewId(instream);
+            view_or_request_id=Util.readViewId(instream);
             logical_name=Bits.readString(instream);
             physical_addr=(PhysicalAddress)Util.readAddress(instream);
         }
 
         public String toString() {
             return String.format("%s: %s, logical_name=%s, physical_addr=%s",
-                                 type, view_id != null? "view_id=" + view_id : "", logical_name, physical_addr);
+                                 type, view_or_request_id != null?
+                                   (type == Type.INFO? "view_id=" : "request_id=") + view_or_request_id : "",
+                                 logical_name, physical_addr);
         }
 
         protected enum Type {INFO, VIEW_REQ, VIEW_RSP}
