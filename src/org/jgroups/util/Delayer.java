@@ -1,5 +1,6 @@
 package org.jgroups.util;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,8 +14,8 @@ import java.util.function.Predicate;
  * @since  5.3.1
  */
 public class Delayer<T> {
-    protected long         timeout=2000; // ms
-    protected Map<T,Entry> map=new ConcurrentHashMap<>();
+    protected volatile long timeout=2000; // ms
+    protected Map<T,Entry>  map=new ConcurrentHashMap<>();
 
     public Delayer(long timeout) {
         this.timeout=timeout;
@@ -26,15 +27,17 @@ public class Delayer<T> {
     public int        done()          {return (int)map.values().stream().filter(Entry::done).count();}
 
     public Delayer<T> add(T key, Predicate<T> pred, Consumer<Boolean> action) {
-        map.computeIfAbsent(key, k -> new Entry(k, pred, action).run());
+        Entry entry=new Entry(key, pred, action);
+        synchronized(this) {
+            if(map.putIfAbsent(key, entry) != null)
+                return this;
+        }
+        entry.run();
         return this;
     }
 
-    public Delayer<T> clear() {
-        map.values().forEach(e -> {
-            if(e.f != null)
-                e.f.cancel(true);
-        });
+    public synchronized Delayer<T> clear() {
+        List.copyOf(map.values()).forEach(e -> e.f.cancel(false));
         map.clear();
         return this;
     }
@@ -45,15 +48,17 @@ public class Delayer<T> {
     }
 
     protected class Entry {
-        protected T                       key;
-        protected Predicate<T>            pred;
-        protected Consumer<Boolean>       action;
-        protected CompletableFuture<Void> f;
+        protected T                                key;
+        protected Predicate<T>                     pred;
+        protected Consumer<Boolean>                action;
+        protected final CompletableFuture<Boolean> result=new CompletableFuture<>();
+        protected final CompletableFuture<Void>    f;
 
         public Entry(T key, Predicate<T> pred, Consumer<Boolean> action) {
             this.key=key;
             this.pred=pred;
             this.action=action;
+            f=result.thenAccept(success -> this.action.accept(success));
         }
 
         public boolean done() {
@@ -61,15 +66,24 @@ public class Delayer<T> {
         }
 
         public Entry run() {
-            f=CompletableFuture.supplyAsync(() -> Util.waitUntilTrue(timeout, timeout / 10, () -> pred.test(key)))
-              .thenAccept(success -> {
-                  try {
-                      action.accept(success);
-                  }
-                  finally {
-                      map.remove(key);
-                  }
-              });
+            f.whenComplete((ignored, ex) -> map.remove(key, this));
+            if(f.isDone())
+                return this;
+            try {
+                CompletableFuture.supplyAsync(() -> {
+                    long wait_time=timeout;
+                    return Util.waitUntilTrue(wait_time, wait_time / 10, () -> f.isDone() || pred.test(key));
+                }).whenComplete((success, ex) -> {
+                    if(ex != null)
+                        result.completeExceptionally(ex);
+                    else
+                        result.complete(success);
+                });
+            }
+            catch(RuntimeException ex) {
+                result.completeExceptionally(ex);
+                throw ex;
+            }
             return this;
         }
 
