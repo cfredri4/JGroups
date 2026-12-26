@@ -8,7 +8,6 @@ import org.jgroups.annotations.Property;
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -107,8 +106,10 @@ public class MaxOneThreadPerSender extends SubmitToThreadPool {
         }
 
         protected void clear() {
-            map.values().forEach(Util::close);
-            map.clear();
+            map.forEach((key, val) -> {
+                if(map.remove(key, val))
+                    Util.close(val);
+            });
         }
 
         protected boolean process(Message msg) {
@@ -122,16 +123,11 @@ public class MaxOneThreadPerSender extends SubmitToThreadPool {
         }
 
         protected void viewChange(List<Address> mbrs) {
-            // close all entries for sender which are not in the new view (stops mq-handler runner thread)
-            for(Map.Entry<Address,Entry> e: map.entrySet()) {
-                Address key=e.getKey();
-                if(!mbrs.contains(key)) {
-                    Entry val=e.getValue();
+            // Remove and close the same entry for each sender that is no longer in the view.
+            map.forEach((key, val) -> {
+                if(!mbrs.contains(key) && map.remove(key, val))
                     Util.close(val);
-                }
-            }
-            // remove all senders that are not in the new view
-            map.keySet().retainAll(mbrs);
+            });
             map.values().forEach(Entry::trimToInitialCapacity);
         }
 
@@ -149,6 +145,7 @@ public class MaxOneThreadPerSender extends SubmitToThreadPool {
         protected final AsciiString            cluster_name;
         protected final LongAdder              queued_msgs=new LongAdder();
         protected final boolean                loopback;
+        protected volatile boolean             trim_requested;
 
 
         protected Entry(Address sender, Address dest, AsciiString cluster_name) {
@@ -188,7 +185,7 @@ public class MaxOneThreadPerSender extends SubmitToThreadPool {
         }
 
         public Entry trimToInitialCapacity() {
-            batch.array().trimTo(batch_capacity);
+            trim_requested=true;
             return this;
         }
 
@@ -212,7 +209,13 @@ public class MaxOneThreadPerSender extends SubmitToThreadPool {
         protected void run() {
             try {
                 batch.reset();
-                batch.add(mq.take());
+                Message first=mq.take();
+                // Only the worker may resize its reusable batch.
+                if(trim_requested) {
+                    trim_requested=false;
+                    batch.array().trimTo(batch_capacity);
+                }
+                batch.add(first);
                 int size=mq.size();
                 if(size > 0) {
                     FastArray<Message> array=batch.array();
