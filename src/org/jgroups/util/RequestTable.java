@@ -75,6 +75,8 @@ public class RequestTable<T> {
     public T get(long seqno) {
         lock.lock();
         try {
+            if(seqno < low || seqno >= high)
+                return null;
             int index=index(seqno);
             return buffer[index];
         }
@@ -92,7 +94,7 @@ public class RequestTable<T> {
     public T remove(long seqno) {
         lock.lock();
         try {
-            if(seqno < low || seqno > high)
+            if(seqno < low || seqno >= high)
                 return null;
             int index=index(seqno);
             T retval=buffer[index];
@@ -123,7 +125,7 @@ public class RequestTable<T> {
             T element=null;
             lock.lock();
             try {
-                if(seqno < low || seqno > high)
+                if(seqno < low || seqno >= high)
                     return;
                 int index=index(seqno);
                 if((element=buffer[index]) != null && removes_till_compaction > 0)
