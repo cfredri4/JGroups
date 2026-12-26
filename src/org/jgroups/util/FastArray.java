@@ -184,7 +184,7 @@ public class FastArray<T> implements Iterable<T>, List<T> {
      * @return The number of non-null elements transferred from other
      */
     public int transferFrom(FastArray<T> other, boolean clear) {
-        if(other == null || this == other || other.isEmpty())
+        if(other == null || this == other)
             return 0;
         int capacity=elements.length, other_index=other.index(), other_size=other.size();
         if(capacity < other_index)
@@ -225,6 +225,17 @@ public class FastArray<T> implements Iterable<T>, List<T> {
         return (obj.getClass() == FastArray.class)?
           equalsArrayList((FastArray<?>)obj)
           : equalsRange((List<?>)obj, 0, size);
+    }
+
+    @Override
+    public int hashCode() {
+        int hash=1;
+        for(int i=0; i < index; i++) {
+            T el=elements[i];
+            if(el != null)
+                hash=31 * hash + el.hashCode();
+        }
+        return hash;
     }
 
     @Override
@@ -384,9 +395,12 @@ public class FastArray<T> implements Iterable<T>, List<T> {
     @Override
     public boolean retainAll(Collection<?> c) {
         int old_size=size;
-        if(c == null || c.isEmpty())
+        if(c == null)
             return false;
-        replaceIf(el -> !c.contains(el), null, true);
+        if(c.isEmpty())
+            clear();
+        else
+            replaceIf(el -> !c.contains(el), null, true);
         return size != old_size;
     }
 
@@ -492,21 +506,16 @@ public class FastArray<T> implements Iterable<T>, List<T> {
     }
 
     protected boolean equalsArrayList(FastArray<?> other) {
-        if(size != other.size())
-            return false;
-        final Object[] other_elements=other.elements;
-        final Object[] es=this.elements;
-        for(int i=0; i < size; i++)
-            if(!Objects.equals(es[i], other_elements[i]))
-                return false;
-        return true;
+        return size == other.size() && equalsRange(other, 0, size);
     }
 
     protected boolean equalsRange(List<?> other, int from, int to) {
-        final Object[] es=elements;
-        var oit=other.iterator();
+        Iterator<T> it=iterator();
+        Iterator<?> oit=other.iterator();
+        for(int i=0; i < from && it.hasNext(); i++)
+            it.next();
         for(; from < to; from++) {
-            if(!oit.hasNext() || !Objects.equals(es[from], oit.next()))
+            if(!it.hasNext() || !oit.hasNext() || !Objects.equals(it.next(), oit.next()))
                 return false;
         }
         return !oit.hasNext();
