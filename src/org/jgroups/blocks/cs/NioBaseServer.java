@@ -10,6 +10,7 @@ import org.jgroups.util.ThreadFactory;
 import java.nio.channels.*;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -35,6 +36,8 @@ public abstract class NioBaseServer extends BaseServer {
     protected long              reader_idle_time=20000;
 
     protected boolean           use_direct_memory=true;
+    protected final AtomicInteger partial_writes=new AtomicInteger();
+    protected final AtomicInteger num_drops=new AtomicInteger();
 
 
 
@@ -64,22 +67,13 @@ public abstract class NioBaseServer extends BaseServer {
         return this;
     }
 
-    public synchronized int numPartialWrites() {
-        int retval=0;
-        for(Connection c: conns.values()) {
-            NioConnection conn=(NioConnection)c;
-            retval+=conn.numPartialWrites();
-        }
-        return retval;
-    }
+    public int numPartialWrites() {return partial_writes.get();}
+    public int numDrops()         {return num_drops.get();}
 
-    public synchronized int numDrops() {
-        int retval=0;
-        for(Connection c: conns.values()) {
-            NioConnection conn=(NioConnection)c;
-            retval+=conn.numDrops();
-        }
-        return retval;
+    @ManagedOperation
+    public void resetStats() {
+        partial_writes.set(0);
+        num_drops.set(0);
     }
 
     /** Prints send and receive buffers for all connections */

@@ -258,6 +258,7 @@ public class NioConnection extends Connection {
                 if(copy_on_partial_write)
                     send_buf.copy();
                 partial_writes++;
+                ((NioBaseServer)server).partial_writes.incrementAndGet();
             }
         }
         catch(Exception ex) {
@@ -275,6 +276,7 @@ public class NioConnection extends Connection {
         boolean rc=send_buf.ensureCapacity(2); // length_buf and buf
         if(!rc) {
             num_drops++;
+            ((NioBaseServer)server).num_drops.incrementAndGet();
             return;
         }
         int length=buf.remaining();
@@ -290,6 +292,7 @@ public class NioConnection extends Connection {
         boolean rc=send_buf.ensureCapacity(bufs.length +1);
         if(!rc) {
             num_drops++;
+            ((NioBaseServer)server).num_drops.incrementAndGet();
             return;
         }
         int length=Util.length(bufs);

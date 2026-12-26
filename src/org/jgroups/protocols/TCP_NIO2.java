@@ -53,8 +53,8 @@ public class TCP_NIO2 extends BasicTCP {
     public long     getReaderIdleTime() {return reader_idle_time;}
     public TCP_NIO2 setReaderIdleTime(long r) {this.reader_idle_time=r; return this;}
 
-    @ManagedAttribute(description="The number of connections",type=AttributeType.SCALAR,gauge=true)
-    public int getOpenConnections() {return server.getNumConnections();}
+    @ManagedAttribute(description="The number of currently open connections",type=AttributeType.SCALAR,gauge=true)
+    public int getOpenConnections() {return server.getNumOpenConnections();}
 
     @ManagedOperation
     public String printConnections() {return server.printConnections();}
@@ -89,6 +89,13 @@ public class TCP_NIO2 extends BasicTCP {
     public void readerIdleTime(long t) {
         this.reader_idle_time=t;
         server.readerIdleTime(t);
+    }
+
+    @Override
+    public void resetStats() {
+        super.resetStats();
+        if(server != null)
+            server.resetStats();
     }
 
     @Override
