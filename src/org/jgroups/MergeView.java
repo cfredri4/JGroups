@@ -69,7 +69,7 @@ public class MergeView extends View {
     }
 
     public List<View> getSubgroups() {
-        return Collections.unmodifiableList(Arrays.asList(subgroups));
+        return subgroups == null? Collections.emptyList() : Collections.unmodifiableList(Arrays.asList(subgroups));
     }
 
 
@@ -81,11 +81,12 @@ public class MergeView extends View {
         if(!super.deepEquals(other)) return false;
         if(!(other instanceof MergeView other_view))
             return true;
-        if(subgroups == null && other_view.subgroups == null) return true;
-        if(subgroups.length != other_view.subgroups.length)   return false;
-        for(int i=0; i < subgroups.length; i++) {
+        int len=subgroups == null? 0 : subgroups.length;
+        int other_len=other_view.subgroups == null? 0 : other_view.subgroups.length;
+        if(len != other_len) return false;
+        for(int i=0; i < len; i++) {
             View my_view=subgroups[i], oth_view=other_view.subgroups[i];
-            if(!my_view.deepEquals(oth_view))
+            if(my_view == null? oth_view != null : !my_view.deepEquals(oth_view))
                 return false;
         }
         return true;
@@ -134,6 +135,7 @@ public class MergeView extends View {
     public void readFrom(DataInput in) throws IOException, ClassNotFoundException {
         super.readFrom(in);
         short len=in.readShort();
+        subgroups=null;
         if(len > 0) {
             subgroups=new View[len];
             for(int i=0; i < len; i++) {
