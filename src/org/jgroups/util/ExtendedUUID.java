@@ -82,18 +82,29 @@ public class ExtendedUUID extends FlagsUUID {
     }
 
     protected ExtendedUUID put(int start_index, byte[] key, byte[] val) {
+        if(key != null && key.length > 0xff)
+            throw new IllegalArgumentException("key has to be <= " + 0xff + " bytes");
         if(val != null && val.length > 0xff)
             throw new IllegalArgumentException("value has to be <= " + 0xff + " bytes");
         if(keys == null)
             resize(3);
 
+        int empty=-1;
         for(int i=start_index; i < keys.length; i++) {
             byte[] k=keys[i];
-            if(k == null || Arrays.equals(key, k)) {
-                keys[i]=key;
+            if(k == null) {
+                if(empty < 0)
+                    empty=i;
+            }
+            else if(Arrays.equals(key, k)) {
                 values[i]=val;
                 return this;
             }
+        }
+        if(empty >= 0) {
+            keys[empty]=key;
+            values[empty]=val;
+            return this;
         }
 
         int index=keys.length;
@@ -146,7 +157,7 @@ public class ExtendedUUID extends FlagsUUID {
                 for(int i=0; i < other.keys.length; i++) {
                     byte[] key=other.keys[i];
                     byte[] val=other.values[i];
-                    if(!keyExists(key))
+                    if(key != null && !keyExists(key))
                         put(key, val); // overwrite
                 }
             }
