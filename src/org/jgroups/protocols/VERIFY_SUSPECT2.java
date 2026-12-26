@@ -125,8 +125,8 @@ public class VERIFY_SUSPECT2 extends Protocol implements Runnable {
     public void run() {
         List<Entry> suspected_mbrs=new ArrayList<>();
         synchronized(this) {
-            long currentMillis=System.currentTimeMillis();
-            suspects.stream().filter(e -> e.target_time <= currentMillis).forEach(suspected_mbrs::add);
+            long now=System.nanoTime();
+            suspects.stream().filter(e -> e.target_time - now <= 0).forEach(suspected_mbrs::add);
             suspected_mbrs.forEach(suspects::remove);
         }
 
@@ -193,7 +193,7 @@ public class VERIFY_SUSPECT2 extends Protocol implements Runnable {
         if(list == null || list.isEmpty())
             return;
 
-        long target_time=System.currentTimeMillis() + timeout;
+        long target_time=System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
         List<Entry> tmp=list.stream().map(a -> new Entry(a, target_time)).toList();
         suspects.addAll(tmp);
         log.debug("verifying that %s %s dead", suspects, suspects.size() == 1? "is" : "are");
@@ -258,7 +258,7 @@ public class VERIFY_SUSPECT2 extends Protocol implements Runnable {
         }
 
         protected long expiry() {
-            return target_time - System.currentTimeMillis();
+            return TimeUnit.NANOSECONDS.toMillis(target_time - System.nanoTime());
         }
 
         public int compareTo(Entry o) {
