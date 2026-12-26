@@ -210,16 +210,25 @@ public abstract class BasicTCP extends TP implements Receiver, ConnectionListene
             return;
         Address peer_ip=conn.peerAddress();
         Address peer=peer_ip != null? logical_addr_cache.getByValue((PhysicalAddress)peer_ip) : null;
-        if(peer != null && members.contains(peer) && connected &&
-          Optional.ofNullable(stack.<GMS>findProtocol(GMS.class)).filter(Predicate.not(GMS::isLeaving)).isPresent()) {
-            log.debug("%s: connection closed by peer %s (IP=%s), sending up a suspect event", local_addr, peer, peer_ip);
-            Event suspect=new Event(Event.SUSPECT, List.of(peer));
-            Runnable r=() -> up_prot.up(suspect);
+        if(canSuspect(peer, conn)) {
+            Runnable r=() -> {
+                // A replacement may have been established while this task was queued.
+                if(!canSuspect(peer, conn))
+                    return;
+                log.debug("%s: connection closed by peer %s (IP=%s), sending up a suspect event", local_addr, peer, peer_ip);
+                num_suspect_events.increment();
+                up_prot.up(new Event(Event.SUSPECT, List.of(peer)));
+            };
             boolean rc=thread_pool.execute(r);
             if(!rc)
                 getThreadFactory().newThread(r).start();
-            num_suspect_events.increment();
         }
+    }
+
+    protected boolean canSuspect(Address peer, Connection conn) {
+        return enable_suspect_events && !conn.isClosedGracefully() && peer != null && members.contains(peer) &&
+          connected && !conn.hasLiveReplacement() &&
+          Optional.ofNullable(stack.<GMS>findProtocol(GMS.class)).filter(Predicate.not(GMS::isLeaving)).isPresent();
     }
 
     @Override

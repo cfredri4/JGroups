@@ -37,6 +37,11 @@ public abstract class Connection implements Closeable {
     abstract public String     status();
     abstract public void       close(boolean graceful) throws IOException;
 
+    /** Returns true if the server currently has another established, open connection to the same peer. */
+    public boolean hasLiveReplacement() {
+        return server != null && server.hasLiveReplacement(this);
+    }
+
     protected long getTimestamp() {
         return server.timeService() != null? server.timeService().timestamp() : System.nanoTime();
     }

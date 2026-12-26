@@ -299,6 +299,12 @@ public abstract class BaseServer implements Closeable, ConnectionListener {
         return connected(conns.get(address));
     }
 
+    protected boolean hasLiveReplacement(Connection conn) {
+        Address peer=conn.peerAddress();
+        Connection replacement=peer != null? conns.get(peer) : null;
+        return replacement != null && replacement != conn && !replacement.isClosed() && replacement.isConnected();
+    }
+
     /** Creates a new connection to dest, or returns an existing one */
     public Connection getConnection(Address dest) throws Exception {
         Connection conn;
