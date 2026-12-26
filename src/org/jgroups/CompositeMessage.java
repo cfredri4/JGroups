@@ -3,6 +3,7 @@ package org.jgroups;
 
 
 import org.jgroups.util.ByteArray;
+import org.jgroups.util.Util;
 import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
@@ -64,8 +65,10 @@ public class CompositeMessage extends BaseMessage implements Iterable<Message> {
 
     public int getLength() {
         int total=0;
-        for(int i=0; i < index && msgs != null; i++)
-            total+=msgs[i].getLength();
+        for(int i=0; i < index && msgs != null; i++) {
+            Message msg=msgs[i];
+            total+=collapse? collapsedLength(msg) : msg.getLength();
+        }
         return total;
     }
 
@@ -100,6 +103,7 @@ public class CompositeMessage extends BaseMessage implements Iterable<Message> {
     /** Create a copy of this {@link CompositeMessage}. */
     public CompositeMessage copy(boolean copy_payload, boolean copy_headers) {
         CompositeMessage retval=(CompositeMessage)super.copy(copy_payload, copy_headers);
+        retval.collapse=collapse;
         if(copy_payload && msgs != null) {
             Message[] copy=new Message[msgs.length];
             for(int i=0; i < msgs.length; i++) {
@@ -118,6 +122,8 @@ public class CompositeMessage extends BaseMessage implements Iterable<Message> {
     }
 
     @Override protected int payloadSize() {
+        if(collapse)
+            return Global.INT_SIZE + getLength();
         int retval=Global.INT_SIZE; // count
         if(msgs != null) {
             for(int i=0; i < index; i++)
@@ -161,15 +167,28 @@ public class CompositeMessage extends BaseMessage implements Iterable<Message> {
         }
     }
 
-    // Writes all payloads (hasArray() == true) without any sizes in-between
+    // Raw byte payloads are concatenated; other message types retain their serialized payload.
+    protected static int collapsedLength(Message msg) {
+        if(msg.hasArray() || msg instanceof NioMessage)
+            return msg.getLength();
+        return msg instanceof BaseMessage m? m.payloadSize() : msg.getLength();
+    }
+
+    // Writes all payloads without any sizes in-between
     protected void writePayloadAsBytes(DataOutput out) throws IOException {
         int len=getLength();
         out.writeInt(msgs == null? -1 : len);
         if(msgs != null) {
             for(int i=0; i < index; i++) {
                 Message msg=msgs[i];
-                if(msg.hasArray())
-                    out.write(msg.getArray(), msg.getOffset(), msg.getLength());
+                if(msg.hasArray()) {
+                    if(msg.getLength() > 0)
+                        out.write(msg.getArray(), msg.getOffset(), msg.getLength());
+                }
+                else if(msg instanceof NioMessage nio) {
+                    if(nio.getLength() > 0)
+                        out.write(Util.bufferToArray(nio.getBuf()));
+                }
                 else
                     msg.writePayload(out);
             }
