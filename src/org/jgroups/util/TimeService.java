@@ -16,7 +16,7 @@ import java.util.concurrent.locks.ReentrantLock;
 public class TimeService  implements Runnable {
     protected TimeScheduler  timer;
     protected Future<?>      task;
-    protected long           interval=500;                // ms
+    protected volatile long  interval=500;                // ms
     protected volatile long  timestamp=System.nanoTime(); // ns
     protected final Lock     lock=new ReentrantLock();
 
@@ -26,6 +26,8 @@ public class TimeService  implements Runnable {
     }
 
     public TimeService(final TimeScheduler timer, long interval) {
+        if(interval <= 0)
+            throw new IllegalArgumentException("interval must be positive");
         this.timer=timer;
         this.interval=interval;
         if(timer == null)
@@ -43,9 +45,22 @@ public class TimeService  implements Runnable {
     }
 
     public TimeService interval(long interval) {
-        if(interval != this.interval)
-            this.interval=interval;
-        return this;
+        if(interval <= 0)
+            throw new IllegalArgumentException("interval must be positive");
+        lock.lock();
+        try {
+            if(interval != this.interval) {
+                this.interval=interval;
+                if(task != null && !task.isCancelled()) {
+                    task.cancel(false);
+                    task=timer.scheduleWithFixedDelay(this, interval, interval, TimeUnit.MILLISECONDS, false);
+                }
+            }
+            return this;
+        }
+        finally {
+            lock.unlock();
+        }
     }
 
     public boolean running() {
