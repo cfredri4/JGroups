@@ -280,6 +280,7 @@ public class TimeScheduler3 implements TimeScheduler, Runnable {
         protected long             delay;         // time (in ns) after which the task should execute
         protected volatile boolean cancelled;
         protected volatile boolean done;
+        protected Throwable        failure;
         protected final boolean    can_block;
 
         public Task(Runnable runnable, boolean can_block) {
@@ -311,30 +312,64 @@ public class TimeScheduler3 implements TimeScheduler, Runnable {
             return unit.convert(remaining_time, TimeUnit.NANOSECONDS);
         }
 
-        public boolean cancel(boolean mayInterruptIfRunning) {
-            boolean retval=!isDone();
+        public synchronized boolean cancel(boolean mayInterruptIfRunning) {
+            if(isDone())
+                return false;
             cancelled=true;
-            return retval;
+            notifyAll();
+            return true;
         }
 
         public boolean isCancelled() {return cancelled;}
         public boolean isDone()      {return done || cancelled;}
-        public Object  get() throws InterruptedException, ExecutionException {return null;}
-        public Object  get(long timeout, TimeUnit unit) throws InterruptedException, ExecutionException, TimeoutException {
+
+        public synchronized Object get() throws InterruptedException, ExecutionException {
+            while(!isDone())
+                wait();
+            return result();
+        }
+
+        public synchronized Object get(long timeout, TimeUnit unit)
+          throws InterruptedException, ExecutionException, TimeoutException {
+            long timeout_ns=unit.toNanos(timeout), remaining=timeout_ns, start=System.nanoTime();
+            while(!isDone()) {
+                if(remaining <= 0)
+                    throw new TimeoutException();
+                TimeUnit.NANOSECONDS.timedWait(this, remaining);
+                remaining=timeout_ns - (System.nanoTime() - start);
+            }
+            return result();
+        }
+
+        protected Object result() throws ExecutionException {
+            if(cancelled)
+                throw new CancellationException();
+            if(failure != null)
+                throw new ExecutionException(failure);
             return null;
         }
 
+        protected synchronized void complete(Throwable t) {
+            if(!isDone()) {
+                failure=t;
+                done=true;
+                notifyAll();
+            }
+        }
+
         public void run() {
-            if(isDone())
-                return;
+            if(!isDone())
+                complete(runTask());
+        }
+
+        protected Throwable runTask() {
             try {
                 runnable.run();
+                return null;
             }
             catch(Throwable t) {
                 log.error(Util.getMessage("FailedExecutingTask") + ' ' + runnable, t);
-            }
-            finally {
-                done=true;
+                return t;
             }
         }
 
@@ -362,32 +397,38 @@ public class TimeScheduler3 implements TimeScheduler, Runnable {
         public void run() {
             if(isDone())
                 return;
-            super.run();
-            if(cancelled)
+            // Preserve the existing behavior of logging failures and continuing periodic execution.
+            runTask();
+            if(isDone())
                 return;
-            done=false; // run again
 
-            switch(type) {
-                case dynamic:
-                    long next_interval=TimeUnit.NANOSECONDS.convert(((TimeScheduler.Task)runnable).nextInterval(), TimeUnit.MILLISECONDS);
-                    if(next_interval <= 0) {
-                        if(log.isTraceEnabled())
-                            log.trace("task will not get rescheduled as interval is " + next_interval);
-                        done=true;
-                        return;
-                    }
-                    creation_time=System.nanoTime();
-                    delay=next_interval;
-                    break;
-                case fixed_rate:
-                    delay=initial_delay + cnt++ * period;
-                    break;
-                case fixed_delay:
-                    creation_time=System.nanoTime();
-                    delay=period;
-                    break;
+            try {
+                switch(type) {
+                    case dynamic:
+                        long next_interval=TimeUnit.NANOSECONDS.convert(((TimeScheduler.Task)runnable).nextInterval(), TimeUnit.MILLISECONDS);
+                        if(next_interval <= 0) {
+                            if(log.isTraceEnabled())
+                                log.trace("task will not get rescheduled as interval is " + next_interval);
+                            complete(null);
+                            return;
+                        }
+                        creation_time=System.nanoTime();
+                        delay=next_interval;
+                        break;
+                    case fixed_rate:
+                        delay=initial_delay + cnt++ * period;
+                        break;
+                    case fixed_delay:
+                        creation_time=System.nanoTime();
+                        delay=period;
+                        break;
+                }
+                add(this); // schedule this task again
             }
-            add(this); // schedule this task again
+            catch(Throwable t) {
+                log.error(Util.getMessage("FailedExecutingTask") + ' ' + runnable, t);
+                complete(t);
+            }
         }
     }
 
