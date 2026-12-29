@@ -184,11 +184,17 @@ public class NioConnection extends Connection {
 
     @Override
     public void close(boolean graceful) throws IOException {
-        if(isClosed())
-            return;
-        if(graceful && !closed_gracefully)
-            send_buf.add(graceful_close_buf);
-        doClose(); // flushes send_buf
+        send_lock.lock();
+        try {
+            if(isClosed())
+                return;
+            if(graceful && !closed_gracefully)
+                send_buf.add(graceful_close_buf);
+            doClose(); // flushes send_buf
+        }
+        finally {
+            send_lock.unlock();
+        }
     }
 
     public void flush() {
