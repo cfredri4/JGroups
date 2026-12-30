@@ -28,12 +28,18 @@ import java.util.Collection;
 public class TCP_NIO2 extends BasicTCP {
     protected NioServer server;
 
-    @Property(description="The max number of outgoing messages that can get queued for a given peer connection " +
-      "(before dropping them). Most messages will get retransmitted; this is mainly used at startup, e.g. to prevent " +
-      "dropped discovery requests or responses (sent unreliably, without retransmission).")
+    @Property(description="Deprecated; ignored, use send_buffer_bytes instead",
+      deprecatedMessage="ignored (use send_buffer_bytes instead)")
+    @Deprecated(since="5.5.9")
     protected int     max_send_buffers=10;
 
-    @Property(description="If true, a partial write will make a copy of the data so a buffer can be reused")
+    @Property(description="Limit on queued outgoing bytes per connection, including length prefixes, before dropping new messages. " +
+      "A value of 0 allows no additional messages while data is pending",type=AttributeType.BYTES)
+    protected int     send_buffer_bytes=8 * 64 * 1024;
+
+    @Property(description="Deprecated; pending writes are always copied",
+      deprecatedMessage="ignored (pending writes are always copied)")
+    @Deprecated(since="5.5.9")
     protected boolean copy_on_partial_write=true;
 
     @Property(description="Number of ms a reader thread on a given connection can be idle (not receiving any messages) " +
@@ -44,11 +50,21 @@ public class TCP_NIO2 extends BasicTCP {
 
     public TCP_NIO2() {}
 
+    /** @deprecated Ignored; use {@link #getSendBufferBytes()} instead. */
+    @Deprecated(since="5.5.9")
     public int      getMaxSendBuffers() {return max_send_buffers;}
-    public TCP_NIO2 setMaxSendBuffers(int m) {this.max_send_buffers=m; return this;}
+    /** @deprecated Ignored; use {@link #setSendBufferBytes(int)} instead. */
+    @Deprecated(since="5.5.9")
+    public TCP_NIO2 setMaxSendBuffers(int m) {return this;}
+    public int      getSendBufferBytes() {return send_buffer_bytes;}
+    public TCP_NIO2 setSendBufferBytes(int num) {send_buffer_bytes=num; return this;}
 
-    public boolean  copyOnPartialWrite() {return copy_on_partial_write;}
-    public TCP_NIO2 copyOnPartialWrite(boolean c) {this.copy_on_partial_write=c; return this;}
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated(since="5.5.9")
+    public boolean  copyOnPartialWrite() {return true;}
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated(since="5.5.9")
+    public TCP_NIO2 copyOnPartialWrite(boolean c) {return this;}
 
     public long     getReaderIdleTime() {return reader_idle_time;}
     public TCP_NIO2 setReaderIdleTime(long r) {this.reader_idle_time=r; return this;}
@@ -80,8 +96,7 @@ public class TCP_NIO2 extends BasicTCP {
       type=AttributeType.SCALAR)
     public int     numPartialWrites() {return server.numPartialWrites();}
 
-    @ManagedAttribute(description="Number of write drops (not enough space in buffer (max_send_buffers) for all " +
-      "connections (not all bytes were written)", type=AttributeType.SCALAR)
+    @ManagedAttribute(description="Number of write drops across all connections due to send_buffer_bytes", type=AttributeType.SCALAR)
     public int     numDrops()         {return server.numDrops();}
 
     @ManagedAttribute(description="Number of ms a reader thread on a given connection can be idle (not receiving any messages) " +
@@ -117,8 +132,8 @@ public class TCP_NIO2 extends BasicTCP {
           .tcpNodelay(tcp_nodelay).linger(linger)
           .clientBindAddress(client_bind_addr).clientBindPort(client_bind_port).deferClientBinding(defer_client_bind_addr)
           .log(this.log).logDetails(log_details);
-        server.maxSendBuffers(max_send_buffers).useDirectMemory(this.use_direct_memory).usePeerConnections(true);
-        server.copyOnPartialWrite(this.copy_on_partial_write).readerIdleTime(this.reader_idle_time)
+        server.sendBufferBytes(send_buffer_bytes).useDirectMemory(this.use_direct_memory).usePeerConnections(true);
+        server.readerIdleTime(this.reader_idle_time)
           .addConnectionListener(this);
 
         if(send_buf_size > 0)

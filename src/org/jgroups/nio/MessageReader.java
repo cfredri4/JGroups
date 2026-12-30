@@ -1,16 +1,15 @@
 package org.jgroups.nio;
 
 import org.jgroups.blocks.cs.Connection;
-import org.jgroups.blocks.cs.NioConnection;
 import org.jgroups.util.Util;
 
 import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.channels.SocketChannel;
+import java.nio.channels.ReadableByteChannel;
 
 /**
- * Class for reading length prefix messages from a channel.
+ * Class for reading length-prefixed messages and raw bytes from a channel.
  * We have an internal buffer which is compacted and grown as needed.
  * We have a separate reader index, and buffer.position() is used as the writer index; this is similar to Netty ByteBuf.
  * The limit is not used and always same as capacity.
@@ -19,24 +18,16 @@ import java.nio.channels.SocketChannel;
  * @since 5.5.3
  */
 public class MessageReader {
-    private final SocketChannel   channel;
-    private ByteBuffer            buffer;
-    private int                   readerIndex;
-    protected int                 max_length; // max number of bytes to read (JGRP-2523)
-    protected final NioConnection conn;
+    private final ReadableByteChannel channel;
+    private ByteBuffer                buffer;
+    private int                       readerIndex;
+    protected int                     max_length; // max number of bytes to read (JGRP-2523)
+    private final Runnable            on_graceful_close;
 
 
-    public MessageReader(SocketChannel channel) {
-        this(null, channel, 1024, true);
-    }
-
-    public MessageReader(NioConnection c, SocketChannel channel) {
-        this(c, channel, 1024, true);
-    }
-
-    public MessageReader(NioConnection c, SocketChannel channel, int initial_buf_size, boolean use_direct_buffers) {
-        this.conn=c;
+    public MessageReader(ReadableByteChannel channel, int initial_buf_size, boolean use_direct_buffers, Runnable on_graceful_close) {
         this.channel = channel;
+        this.on_graceful_close = on_graceful_close;
         buffer = use_direct_buffers? ByteBuffer.allocateDirect(initial_buf_size) : ByteBuffer.allocate(initial_buf_size);
     }
 
@@ -64,13 +55,14 @@ public class MessageReader {
         int length = getLength();
         if(length == Connection.GRACEFUL_CLOSE) {
             readerIndex+=Integer.BYTES;
-            conn.setClosedGracefully(true);
+            if(on_graceful_close != null)
+                on_graceful_close.run();
             return null;
         }
 
         ByteBuffer message;
         // Check if we have a full message
-        if ((message = tryGetMessage(length)) != null) {
+        if ((message = tryGet(Integer.BYTES, length)) != null) {
             return message;
         }
 
@@ -84,10 +76,27 @@ public class MessageReader {
         fillBuffer();
 
         // Check if we have a full message now
-        if ((message = tryGetMessage(length)) != null)
+        if ((message = tryGet(Integer.BYTES, length)) != null)
             return message;
 
         return null;
+    }
+
+    /**
+     * Reads exactly {@code length} bytes without a length prefix, retaining any incomplete read and read-ahead data.
+     * Like {@link #readMessage()}, the returned buffer is only valid until the next read.
+     * @return The bytes, or null if not enough data is available yet
+     * @since 5.5.9
+     */
+    public ByteBuffer readRaw(int length) throws IOException {
+        if (length < 0)
+            throw new IllegalArgumentException("length must be non-negative");
+        if (length > buffer.position() - readerIndex) {
+            if (length > buffer.capacity() - readerIndex)
+                makeSpace(length);
+            fillBuffer();
+        }
+        return tryGet(0, length);
     }
 
     private boolean fillBuffer() throws IOException {
@@ -98,24 +107,23 @@ public class MessageReader {
         return bytesRead > 0;
     }
 
-    private int getLength() throws IOException {
+    private int getLength() {
         int length = buffer.getInt(readerIndex);
         // Check max_length constraint
         if (max_length > 0 && length > max_length)
-            throw new IllegalStateException(String.format("the length of a message (%s) from %s is bigger than the " +
+            throw new IllegalStateException(String.format("the length of a message (%s) is bigger than the " +
                     "max accepted length (%s): discarding the message",
-                    Util.printBytes(length), channel.getRemoteAddress(),
-                    Util.printBytes(max_length)));
+                    Util.printBytes(length), Util.printBytes(max_length)));
         return length;
     }
 
     /**
-     * Position should be at start of the message (before the length)
+     * Consumes a complete frame (prefix and payload), returning a view of only its payload.
      */
-    private ByteBuffer tryGetMessage(int length) {
-        if (readerIndex + Integer.BYTES + length <= buffer.position()) {
-            ByteBuffer message = buffer.slice(readerIndex + Integer.BYTES, length);
-            readerIndex = readerIndex + Integer.BYTES + length;
+    private ByteBuffer tryGet(int prefix, int length) {
+        if (length <= buffer.position() - readerIndex - prefix) {
+            ByteBuffer message = buffer.slice(readerIndex + prefix, length);
+            readerIndex += prefix + length;
             if (readerIndex == buffer.position()) {
                 buffer.position(0);
                 readerIndex = 0;

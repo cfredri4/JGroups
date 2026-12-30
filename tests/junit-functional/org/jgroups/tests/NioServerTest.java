@@ -39,7 +39,7 @@ public class NioServerTest {
         srv.start();
         client=new NioClient(null, 0, Util.getLoopback(), ((IpAddress)srv.localAddress()).getPort());
         client.sendBufferSize(send_buf_size).receiveBufferSize(recv_buf_size);
-        client.maxSendBuffers(1000);
+        client.sendBufferBytes(1000 * (MSG_SIZE + Integer.BYTES));
         client.start();
         for(int i=0; i < senders.length; i++) {
             senders[i]=new Sender(counter, latch, client);

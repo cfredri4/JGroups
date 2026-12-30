@@ -25,7 +25,7 @@ public abstract class Connection implements Closeable {
     abstract public boolean    isConnectionPending();
     abstract public boolean    isClosed();
     public   boolean           isClosedGracefully() {return closed_gracefully;}
-    public Connection          setClosedGracefully(boolean b) {this.closed_gracefully=b; return this;}
+    public void                setClosedGracefully() {closed_gracefully=true;}
     abstract public Address    localAddress();
     public Address             peerAddress() {return peer_addr;}
     abstract public void       flush(); // sends pending data

@@ -285,7 +285,7 @@ public class ServerUnitTest {
 
     protected static BaseServer create(boolean nio, int port) {
         try {
-            BaseServer retval=nio? new NioServer(bind_addr, port).maxSendBuffers(1024)
+            BaseServer retval=nio? new NioServer(bind_addr, port).sendBufferBytes(1_000_000)
               : new TcpServer(bind_addr, port);
             retval.usePeerConnections(true);
             retval.start();

@@ -78,7 +78,7 @@ public class NioServerTest2 {
     protected static JChannel create(String name, String mcast_addr) throws Exception {
         return new JChannel(
           new TCP_NIO2()
-            .setMaxSendBuffers(100)
+            .setSendBufferBytes(6_400_000)
             .setRecvBufSize(recv_buf_size).setSendBufSize(send_buf_size).setBindAddress(Util.getLoopback()),
           new MPING().setMulticastAddress(mcast_addr),
           new NAKACK2().useMcastXmit(false),

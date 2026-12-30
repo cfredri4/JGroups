@@ -3,9 +3,8 @@ package org.jgroups.blocks.cs;
 import org.jgroups.Address;
 import org.jgroups.Global;
 import org.jgroups.Version;
-import org.jgroups.annotations.GuardedBy;
-import org.jgroups.nio.Buffers;
 import org.jgroups.nio.MessageReader;
+import org.jgroups.nio.MessageWriter;
 import org.jgroups.stack.IpAddress;
 import org.jgroups.util.ByteArrayDataOutputStream;
 import org.jgroups.util.ByteBufferInputStream;
@@ -22,6 +21,7 @@ import java.nio.channels.ClosedChannelException;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.SocketChannel;
 import java.util.Arrays;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 
 import static java.nio.channels.SelectionKey.*;
@@ -34,15 +34,13 @@ import static java.nio.channels.SelectionKey.*;
 public class NioConnection extends Connection {
     protected final SocketChannel     channel;        // the channel to the peer
     protected SelectionKey            key;
-    protected final Buffers           send_buf;       // send messages via gathering writes
+    protected final MessageWriter     message_writer;
     protected final MessageReader     message_reader;
-    protected boolean                 copy_on_partial_write=true;
+    @Deprecated(since="5.5.9")
+    protected boolean                 copy_on_partial_write=true; // ignored
     protected int                     partial_writes; // number of partial writes (write which did not write all bytes)
     protected int                     num_drops; // number of messages dropped due to insufficient capacity
-    protected final PeerAddressReader peer_addr_reader;
-    protected ByteBuffer              length_buf;     // reused: send the length of the next buf
-    protected ByteBuffer              graceful_close_buf;
-    protected ByteBuffer              cookie_buffer;  // for reception of the cookie (never called concurrently)
+    protected int                     peer_addr_size; // 0 until the peer address metadata has been read
 
 
      /** Creates a connection stub and binds it, use {@link #connect(Address)} to connect */
@@ -51,14 +49,18 @@ public class NioConnection extends Connection {
         if(peer_addr == null)
             throw new IllegalArgumentException("Invalid parameter peer_addr="+ peer_addr);
         this.peer_addr=peer_addr;
-        send_buf=new Buffers(server.maxSendBuffers() *2); // space for actual bufs and length bufs!
         channel=server.socketFactory().createSocketChannel("jgroups.nio.client");
-        channel.configureBlocking(false);
-        setSocketParameters(channel.socket());
-        last_access=getTimestamp(); // last time a message was sent or received (ns)
-        message_reader=new MessageReader(this, channel, 1024, server.useDirectMemory()).maxLength(server.getMaxLength());
-        peer_addr_reader=new PeerAddressReader(server.useDirectMemory());
-        createBuffers();
+        try {
+            message_writer=new MessageWriter(channel, server.sendBufferBytes(), server.useDirectMemory());
+            channel.configureBlocking(false);
+            setSocketParameters(channel.socket());
+            last_access=getTimestamp(); // last time a message was sent or received (ns)
+            message_reader=new MessageReader(channel, 1024, server.useDirectMemory(), this::setClosedGracefully).maxLength(server.getMaxLength());
+        }
+        catch(Exception | Error ex) {
+            Util.close(channel);
+            throw ex;
+        }
     }
 
     public NioConnection(SocketChannel channel, NioBaseServer server) throws Exception {
@@ -66,13 +68,11 @@ public class NioConnection extends Connection {
         this.server=server;
         setSocketParameters(this.channel.socket());
         channel.configureBlocking(false);
-        send_buf=new Buffers(server.maxSendBuffers() *2); // space for actual bufs and length bufs!
+        message_writer=new MessageWriter(channel, server.sendBufferBytes(), server.useDirectMemory());
         if(!server.usePeerConnections())
             peer_addr=new IpAddress((InetSocketAddress)channel.getRemoteAddress());
-        peer_addr_reader=new PeerAddressReader(server.useDirectMemory());
-        message_reader=new MessageReader(this, channel, 1024, server.useDirectMemory()).maxLength(server.getMaxLength());
+        message_reader=new MessageReader(channel, 1024, server.useDirectMemory(), this::setClosedGracefully).maxLength(server.getMaxLength());
         last_access=getTimestamp(); // last time a message was sent or received (ns)
-        createBuffers();
     }
 
     @Override
@@ -95,8 +95,12 @@ public class NioConnection extends Connection {
 
     public SelectionKey  key()                         {return key;}
     public NioConnection key(SelectionKey k)           {this.key=k; return this;}
-    public NioConnection copyOnPartialWrite(boolean b) {this.copy_on_partial_write=b; return this;}
-    public boolean       copyOnPartialWrite()          {return copy_on_partial_write;}
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated(since="5.5.9")
+    public NioConnection copyOnPartialWrite(boolean b) {return this;}
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated(since="5.5.9")
+    public boolean       copyOnPartialWrite()          {return true;}
     public int           numPartialWrites()            {return partial_writes;}
     public int           numDrops()                    {return num_drops;}
     public NioConnection reset()                       {num_drops=partial_writes=0; return this;}
@@ -150,17 +154,17 @@ public class NioConnection extends Connection {
     }
 
     /**
-     * Sends a message. If the previous write didn't complete, tries to complete it. If this still doesn't complete,
-     * the message is dropped (needs to be retransmitted, e.g. by UNICAST3 or NAKACK2).
+     * Sends a message. If the new message does not fit in the send queue, tries to flush previously queued
+     * bytes before dropping the message.
      */
     @Override
     public void send(ByteBuffer buf) throws Exception {
-        send(() -> addBuffer(buf));
+        send(() -> message_writer.writeMessage(buf), true);
     }
 
     @Override
     public void send(ByteBuffer[] bufs) throws Exception {
-        send(() -> addBuffers(bufs));
+        send(() -> message_writer.writeMessage(bufs), true);
     }
 
     /** Read the length first, then the actual data. This method is not reentrant and access must be synchronized */
@@ -189,21 +193,21 @@ public class NioConnection extends Connection {
     public void close(boolean graceful) throws IOException {
         if(isClosed())
             return;
-        if(graceful && !closed_gracefully)
-            send_buf.add(graceful_close_buf);
-        doClose(); // flushes send_buf
+        try {
+            if(graceful && !closed_gracefully)
+                send(message_writer::writeGracefulClose, false);
+            else
+                sendPending();
+        }
+        catch(Throwable ignored) {
+        }
+        finally {
+            Util.close(channel);
+        }
     }
 
     public void flush() {
-        send_lock.lock();
-        try {
-            if(send_buf.remaining() > 0) { // try to flush send buffer if it still has pending data to send
-                try {send((Runnable)null);} catch(Throwable e) {}
-            }
-        }
-        finally {
-            send_lock.unlock();
-        }
+        try {sendPending();} catch(Throwable ignored) {}
     }
 
     public String toString() {
@@ -212,9 +216,9 @@ public class NioConnection extends Connection {
         try {remote=channel != null? (InetSocketAddress)channel.getRemoteAddress() : null;} catch(Throwable t) {}
         String loc=local == null ? "n/a" : local.getHostString() + ":" + local.getPort(),
           rem=remote == null? "n/a" : remote.getHostString() + ":" + remote.getPort();
-        return String.format("<%s --> %s> (%d secs old) [%s] send_buf: %s, message_reader: %s",
+        return String.format("<%s --> %s> (%d secs old) [%s] message_writer: %s, message_reader: %s",
                              loc, rem, TimeUnit.SECONDS.convert(getTimestamp() - last_access, TimeUnit.NANOSECONDS),
-                             status(), send_buf, message_reader);
+                             status(), message_writer, message_reader);
     }
 
     @Override
@@ -231,10 +235,10 @@ public class NioConnection extends Connection {
         Receiver   receiver=server.receiver();
 
         if(peer_addr == null) {
-            if((peer_addr=peer_addr_reader.readPeerAddress(channel)) == null)
+            if((peer_addr=readPeerAddress()) == null)
                 return false;
             server.handleIncomingConnection(peer_addr, this);
-            return true;
+            return !isClosed(); // a rejected connection may still have read-ahead data
         }
         if((msg=message_reader.readMessage()) == null)
             return false;
@@ -244,22 +248,19 @@ public class NioConnection extends Connection {
     }
 
     /**
-     * Sends the buffers currently present in send_buf
+     * Writes new or previously queued data, updating the connection's write interest.
      * @throws Exception If the send failed, e.g. because the channel was closed
      */
-    protected void send(Runnable add_buf) throws Exception {
+    protected void send(Callable<Boolean> write, boolean count_drops) throws Exception {
         send_lock.lock();
         try {
-            if(add_buf != null)
-                add_buf.run();
-            boolean success=send_buf.write(channel);
-            if(success)
+            boolean accepted=write.call();
+            if(count_drops && !accepted)
+                num_drops++;
+            if(message_writer.isEmpty())
                 clearSelectionKey(OP_WRITE);
             else {
                 registerSelectionKey(OP_WRITE);
-                // copy data on partial write as further writes might corrupt data (https://issues.redhat.com/browse/JGRP-1991)
-                if(copy_on_partial_write)
-                    send_buf.copy();
                 partial_writes++;
             }
         }
@@ -273,37 +274,8 @@ public class NioConnection extends Connection {
         }
     }
 
-    @GuardedBy("send_lock")
-    protected void addBuffer(ByteBuffer buf) {
-        boolean rc=send_buf.ensureCapacity(2); // length_buf and buf
-        if(!rc) {
-            num_drops++;
-            return;
-        }
-        int length=buf.remaining();
-        length_buf.clear().putInt(0, length);
-        // all buffers will be guaranteed to be added if we get here
-        send_buf.add(true, length_buf).add(true, buf);
-    }
-
-    @GuardedBy("send_lock")
-    protected void addBuffers(ByteBuffer[] bufs) {
-        if(bufs == null || bufs.length == 0)
-            return;
-        boolean rc=send_buf.ensureCapacity(bufs.length +1);
-        if(!rc) {
-            num_drops++;
-            return;
-        }
-        int length=Util.length(bufs);
-        length_buf.clear().putInt(0, length);
-        // all buffers will be guaranteed to be added if we get here
-        send_buf.add(true, length_buf).add(true, bufs);
-    }
-
-    protected void doClose() {
-        flush();
-        Util.close(channel);
+    protected void sendPending() throws Exception {
+        send(message_writer::flush, false);
     }
 
     protected void setSocketParameters(Socket client_sock) throws SocketException {
@@ -340,8 +312,7 @@ public class NioConnection extends Connection {
             out.writeShort(addr_size); // address size
             local_addr.writeTo(out);
             ByteBuffer buf=ByteBuffer.wrap(out.buffer(), 0, out.position());
-            Runnable r=() -> send_buf.add(buf); // no length buffer
-            send(r);
+            send(() -> message_writer.writeRaw(buf), false);
         }
         catch(Exception ex) {
             close();
@@ -349,108 +320,39 @@ public class NioConnection extends Connection {
         }
     }
 
-    protected void createBuffers() {
-        length_buf=createBuffer(Integer.BYTES); // reused: send the length of the next buf
-        graceful_close_buf=createBuffer(Integer.BYTES).putInt(GRACEFUL_CLOSE).flip();
-        cookie_buffer=createBuffer(Integer.BYTES);
-    }
-
-    protected ByteBuffer createBuffer(int size) {
-        return ((NioBaseServer)server).useDirectMemory()? ByteBuffer.allocateDirect(size) : ByteBuffer.allocate(size);
-    }
-
-    /**
-     * Reads a peer address from a SocketChannel. Note that method {@link #readPeerAddress(SocketChannel)} is not reentrant
-     */
-    public static class PeerAddressReader {
-        protected enum State {initial, reading_metadata, metadata_read}
-        protected static final int METADATA_SIZE=9, IPV4_SIZE=15, IPv6_SIZE=31;
-        protected final ByteBuffer buffer;
-        // 0: initial state, 1: metadata read
-        protected State            state=State.initial;
-        protected final byte[]     cookie_buf=new byte[4];
-
-        public PeerAddressReader() {
-            this(true);
-        }
-
-        public PeerAddressReader(boolean use_direct_memory) {
-            buffer=Util.createBuffer(IPv6_SIZE, use_direct_memory); // 15 for an IPv4 address; 31 for an IPv6 address
-        }
-
-        // Reads the peer address. If not enough bytes can be read -> return null
-        // Format: [cookie (4)] [version (2)] [addr-size (2)] [addr-len (1)], followed by
-        //   IPv4: [addr (4)]  [port (2)]: total=15 bytes
-        //   IPv6: [addr (20)] [port (2)]: total=31 bytes
-        // We read 15 bytes and check addr-len: if 4, we can parse the address right away (IPv4). If 16, we need to
-        // read another 16 bytes, and then parse the address (IPv6).
-        // This method might have to be called multiple times until a non-null address is returned
-        public Address readPeerAddress(SocketChannel ch) throws IOException {
-            while(ch.isOpen()) {
-                switch(state) {
-                    case initial:
-                        buffer.clear().limit(IPV4_SIZE);
-                        state=State.reading_metadata;
-                        break;
-                    case reading_metadata:
-                        int num=ch.read(buffer);
-                        if(num == -1)
-                            throw new EOFException();
-                        if(buffer.position() < METADATA_SIZE)
-                            return null; // metadata hasn't been fully read yet
-                        state=State.metadata_read;
-                        // otherwise parse the metadata and get the length of the address (4: IPv4, 20: IPv6)
-                        int len=parseMetadata(ch.getLocalAddress(), ch.getRemoteAddress());
-                        if(len != 4 && len != 16)
-                            throw new IllegalArgumentException(String.format("length (%d) has to be 4 or 20", len));
-                        if(len == 16) { // IPv6 (default is IPv4)
-                            if(buffer.limit() < IPv6_SIZE)
-                                buffer.limit(IPv6_SIZE);
-                        }
-                        break;
-                    case metadata_read: // metadata read, read address
-                        if(buffer.hasRemaining()) {
-                            num=ch.read(buffer);
-                            if(num == -1)
-                                throw new EOFException();
-                            if(buffer.hasRemaining())
-                                return null;
-                        }
-                        IpAddress addr=new IpAddress();
-                        int addr_start=METADATA_SIZE-1, remaining=buffer.limit()-addr_start;
-                        ByteBuffer addr_buf=buffer.slice(addr_start, remaining);
-                        addr.readFrom(new ByteBufferInputStream(addr_buf));
-                        reset();
-                        return addr;
-                }
-            }
+    /** Reads the peer address using the same receive buffer as subsequent messages. */
+    protected Address readPeerAddress() throws IOException {
+        if(!channel.isOpen())
             return null;
+        if(peer_addr_size == 0) {
+            ByteBuffer metadata=message_reader.readRaw(cookie.length + Global.SHORT_SIZE*2);
+            if(metadata == null)
+                return null;
+            byte[] received_cookie=new byte[cookie.length];
+            metadata.get(received_cookie);
+            if(!Arrays.equals(cookie, received_cookie))
+                throw new IOException(String.format("%s: readPeerAddress(): cookie %s sent by %s does not match own cookie",
+                                                    channel.getLocalAddress(), Util.byteArrayToHexString(received_cookie),
+                                                    channel.getRemoteAddress()));
+            short version=metadata.getShort();
+            if(!Version.isBinaryCompatible(version))
+                throw new IOException(String.format("%s: readPeerAddress(): packet from %s has different version (%s) from ours (%s)",
+                                                    channel.getLocalAddress(), channel.getRemoteAddress(), Version.print(version),
+                                                    Version.printVersion()));
+            int size=Short.toUnsignedInt(metadata.getShort());
+            if(size != 7 && size != 23) // address length byte, IPv4/IPv6 (+ scope ID), port
+                throw new IOException("invalid peer address size: " + size);
+            peer_addr_size=size;
         }
-
-        public PeerAddressReader reset() {
-            state=State.initial;
-            buffer.clear().limit(IPV4_SIZE);
-            return this;
-        }
-
-        protected int parseMetadata(SocketAddress local, SocketAddress remote) throws IOException {
-            buffer.get(0, cookie_buf, 0, 4);
-            if(!Arrays.equals(cookie, cookie_buf)) {
-                String fmt=String.format("%s: readPeerAddress(): cookie %s sent by %s does not match own cookie",
-                                         local, Util.byteArrayToHexString(cookie_buf), remote);
-                throw new IOException(fmt);
-            }
-            short version=buffer.getShort(cookie_buf.length);
-            if(!Version.isBinaryCompatible(version)) {
-                String fmt=String.format("%s: readPeerAddress(): packet from %s has different version (%s) from ours (%s)",
-                                         local, remote, Version.print(version), Version.printVersion());
-                throw new IOException(fmt);
-            }
-            return buffer.get(METADATA_SIZE-1);
-        }
-
-
+        ByteBuffer buf=message_reader.readRaw(peer_addr_size);
+        if(buf == null)
+            return null;
+        int len=buf.get(0);
+        if((peer_addr_size == 7 && len != Global.IPV4_SIZE) || (peer_addr_size == 23 && len != Global.IPV6_SIZE))
+            throw new IOException("peer address length does not match its size: " + len);
+        IpAddress addr=new IpAddress();
+        addr.readFrom(new ByteBufferInputStream(buf));
+        peer_addr_size=0;
+        return addr;
     }
-
-
 }

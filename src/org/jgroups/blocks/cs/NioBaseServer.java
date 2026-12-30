@@ -24,13 +24,19 @@ public abstract class NioBaseServer extends BaseServer {
     protected final Lock        reg_lock=new ReentrantLock(); // for OP_CONNECT registrations
     protected volatile boolean  registration; // set to true after a registration; the acceptor sets it back to false
 
-    @ManagedAttribute(description="Max number of send buffers. Changing this value affects new buffers only",writable=true)
-    protected int               max_send_buffers=12; // size of send buffer array, will be doubled
+    @ManagedAttribute(description="Deprecated; ignored, use send_buffer_bytes instead",writable=true)
+    @Deprecated(since="5.5.9")
+    protected int               max_send_buffers=12;
+
+    @ManagedAttribute(description="Limit on queued outgoing bytes per connection, including length prefixes. " +
+      "Changing this value affects new connections only",type=AttributeType.BYTES,writable=true)
+    protected int               send_buffer_bytes=8 * 64 * 1024;
 
     @ManagedAttribute(description="Number of times select() was called",type=AttributeType.SCALAR)
     protected int               num_selects;
 
-    protected boolean           copy_on_partial_write=true;
+    @Deprecated(since="5.5.9")
+    protected boolean           copy_on_partial_write=true; // ignored
 
     protected long              reader_idle_time=20000;
 
@@ -42,27 +48,28 @@ public abstract class NioBaseServer extends BaseServer {
         super(f, sf, recv_buf_size);
     }
 
+    /** @deprecated Ignored; use {@link #sendBufferBytes()} instead. */
+    @Deprecated(since="5.5.9")
     public int            maxSendBuffers()              {return max_send_buffers;}
-    public NioBaseServer  maxSendBuffers(int num)       {this.max_send_buffers=num; return this;}
+    /** @deprecated Ignored; use {@link #sendBufferBytes(int)} instead. */
+    @Deprecated(since="5.5.9")
+    public NioBaseServer  maxSendBuffers(int num)       {return this;}
+    public int            sendBufferBytes()             {return send_buffer_bytes;}
+    public NioBaseServer  sendBufferBytes(int num)      {send_buffer_bytes=num; return this;}
     public boolean        selectorOpen()                {return selector != null && selector.isOpen();}
     public boolean        acceptorRunning()             {return acceptor != null && acceptor.isAlive();}
     public int            numSelects()                  {return num_selects;}
-    public boolean        copyOnPartialWrite()          {return copy_on_partial_write;}
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated(since="5.5.9")
+    public boolean        copyOnPartialWrite()          {return true;}
     public long           readerIdleTime()              {return reader_idle_time;}
     public NioBaseServer  readerIdleTime(long t)        {reader_idle_time=t; return this;}
     public boolean        useDirectMemory()             {return use_direct_memory;}
     public NioBaseServer  useDirectMemory(boolean b)    {this.use_direct_memory=b; return this;}
 
-    public NioBaseServer  copyOnPartialWrite(boolean b) {
-        this.copy_on_partial_write=b;
-        synchronized(this) {
-            for(Connection c: conns.values()) {
-                NioConnection conn=(NioConnection)c;
-                conn.copyOnPartialWrite(b);
-            }
-        }
-        return this;
-    }
+    /** @deprecated Pending writes are always copied. */
+    @Deprecated(since="5.5.9")
+    public NioBaseServer  copyOnPartialWrite(boolean b) {return this;}
 
     public synchronized int numPartialWrites() {
         int retval=0;
@@ -91,7 +98,7 @@ public abstract class NioBaseServer extends BaseServer {
                 NioConnection conn=(NioConnection)entry.getValue();
                 sb.append(entry.getKey()).append(":\n")
                   .append("  message_reader: ").append(conn.message_reader).append("\n")
-                  .append("  send_buf: ").append(conn.send_buf).append("\n");
+                  .append("  message_writer: ").append(conn.message_writer).append("\n");
             }
         }
         return sb.toString();
@@ -111,7 +118,7 @@ public abstract class NioBaseServer extends BaseServer {
 
     @Override
     protected NioConnection createConnection(Address dest) throws Exception {
-        return new NioConnection(dest, this).copyOnPartialWrite(copy_on_partial_write);
+        return new NioConnection(dest, this);
     }
 
     protected void handleAccept(SelectionKey key) throws Exception {
@@ -154,7 +161,7 @@ public abstract class NioBaseServer extends BaseServer {
                             if(key.isReadable())
                                 conn.read();
                             if(key.isWritable())
-                                conn.send((Runnable)null);
+                                conn.sendPending();
                         }
                     }
                     catch(Throwable ex) {
