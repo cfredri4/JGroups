@@ -74,9 +74,18 @@ public class DefaultThreadFactory implements ThreadFactory {
         return newThread(r, baseName, null, null);
     }
 
+    @Override
+    public Thread newPlatformThread(Runnable r, String name) {
+        return useVirtualThreads()? newThread(r, name, null, null, false) : newThread(r, name);
+    }
+
     protected Thread newThread(Runnable r, String name, String addr, String cluster_name) {
+        return newThread(r, name, addr, cluster_name, use_vthreads);
+    }
+
+    protected Thread newThread(Runnable r, String name, String addr, String cluster_name, boolean virtual) {
         String thread_name=getThreadName(name, addr, cluster_name);
-        return ThreadCreator.createThread(r, thread_name, createDaemons, use_vthreads);
+        return ThreadCreator.createThread(r, thread_name, createDaemons, virtual);
     }
 
     public void renameThread(String base_name, Thread thread) {

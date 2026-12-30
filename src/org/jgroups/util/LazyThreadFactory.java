@@ -19,24 +19,20 @@ public class LazyThreadFactory extends DefaultThreadFactory {
         super(baseName, createDaemons, use_numbering);
     }
 
+    @Override
     public Thread newThread(Runnable r) {
-         return newThread(r, baseName);
-     }
+        return newThread(r, baseName);
+    }
 
-    public Thread newThread(Runnable r, String name) {
-        Thread retval=null;
-        boolean name_complete=true;
-        String addr=address;
-        if(addr == null) {
-            addr=ADDR;
-            name_complete=false;
-        }
-        String cluster_name=clusterName;
-        if(cluster_name == null) {
-            cluster_name=CLUSTER;
-            name_complete=false;
-        }
-        retval=super.newThread(r, name, addr, cluster_name);
+    @Override
+    protected Thread newThread(Runnable r, String name, String addr, String cluster_name, boolean virtual) {
+        if(addr == null)
+            addr=address;
+        if(cluster_name == null)
+            cluster_name=clusterName;
+        boolean name_complete=addr != null && cluster_name != null;
+        Thread retval=super.newThread(r, name, addr != null? addr : ADDR,
+                                      cluster_name != null? cluster_name : CLUSTER, virtual);
         if(!name_complete)
             threads.add(new WeakReference<>(retval));
         return retval;

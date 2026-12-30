@@ -9,11 +9,15 @@ import org.jgroups.blocks.cs.NioServer;
 import org.jgroups.blocks.cs.ReceiverAdapter;
 import org.jgroups.blocks.cs.TcpServer;
 import org.jgroups.util.CondVar;
+import org.jgroups.util.DefaultSocketFactory;
+import org.jgroups.util.LazyThreadFactory;
+import org.jgroups.util.ThreadCreator;
 import org.jgroups.util.Util;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
 import java.io.DataInput;
+import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.Arrays;
@@ -47,6 +51,34 @@ public class ServerUnitTest {
                 BaseServer b=create(nio, 0)) {
                 Assert.assertNotSame(a.localAddress(), b.localAddress());
             }
+        }
+    }
+
+
+    public void testPlatformSelector() throws Exception {
+        LazyThreadFactory thread_factory=new LazyThreadFactory("nio", false, true).useVirtualThreads(true);
+        thread_factory.setPattern("cl");
+        class TestServer extends NioServer {
+            TestServer() throws Exception {
+                super(thread_factory, new DefaultSocketFactory(), bind_addr, 0, 0, null, 0, 0);
+            }
+
+            Thread selectorThread() {return acceptor;}
+        }
+        try(TestServer server=new TestServer()) {
+            server.start();
+            Thread selector=server.selectorThread();
+            assert selector.isAlive();
+            assert thread_factory.useVirtualThreads();
+            if(ThreadCreator.hasVirtualThreads()) {
+                Method is_virtual=Thread.class.getMethod("isVirtual");
+                assert !(boolean)is_virtual.invoke(selector);
+                assert selector.isDaemon();
+                assert (boolean)is_virtual.invoke(thread_factory.newThread(() -> {}, "other"));
+            }
+            thread_factory.setClusterName("test");
+            thread_factory.setAddress("A");
+            assert selector.getName().endsWith(",test,A") : selector.getName();
         }
     }
 

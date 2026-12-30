@@ -71,7 +71,9 @@ public class NioServer extends NioBaseServer {
                                                srv_port, end_port, recv_buf_size);
         channel.configureBlocking(false);
         selector=this.socket_factory.getSelectorProvider().openSelector();
-        acceptor=factory.newThread(new Acceptor(), "NioServer.Selector [" + channel.getLocalAddress() + "]");
+        acceptor=factory.newPlatformThread(new Acceptor(), "NioServer.Selector [" + channel.getLocalAddress() + "]");
+        if(factory.useVirtualThreads() && ThreadCreator.hasVirtualThreads())
+            acceptor.setDaemon(true); // preserve the daemon status of the former virtual selector thread
         channel.register(selector, SelectionKey.OP_ACCEPT, null);
         local_addr=localAddress(bind_addr, channel.socket().getLocalPort(), external_addr, external_port);
     }
