@@ -428,19 +428,18 @@ public abstract class BaseServer implements Closeable, ConnectionListener {
     public void removeConnectionIfPresent(Address address, Connection conn) {
         if(address == null || conn == null)
             return;
-        Connection tmp=null;
+        boolean removed;
         Lock lock=getLock(address);
         lock.lock();
         try {
-            Connection existing=conns.get(address);
-            if(conn == existing)
-                tmp=conns.remove(address);
-        } finally {
+            removed=conns.remove(address, conn);
+        }
+        finally {
             lock.unlock();
         }
-        if(tmp != null) { // Moved conn close outside of sync block (https://issues.redhat.com/browse/JGRP-2053)
+        if(removed) { // Moved conn close outside of sync block (https://issues.redhat.com/browse/JGRP-2053)
             log.trace("%s: removed connection to %s", local_addr, address);
-            Util.close(tmp);
+            Util.close(conn);
         }
     }
 
@@ -472,22 +471,20 @@ public abstract class BaseServer implements Closeable, ConnectionListener {
     public void retainAll(Collection<Address> current_mbrs, Predicate<PhysicalAddress> is_mbr) {
         if(current_mbrs == null)
             return;
-        Map<Address,Connection> copy=new HashMap<>(conns);
-        conns.keySet().retainAll(current_mbrs);
-        locks.keySet().retainAll(current_mbrs);
-        copy.keySet().removeAll(current_mbrs);
-        for(Map.Entry<Address,Connection> e: copy.entrySet()) {
-            PhysicalAddress key=(PhysicalAddress)e.getKey();
-            if(is_mbr != null && is_mbr.test(key))
-                continue;
+        Predicate<Address> retain=addr -> current_mbrs.contains(addr)
+          || is_mbr != null && addr instanceof PhysicalAddress phys && is_mbr.test(phys);
+        for(Map.Entry<Address,Connection> e: conns.entrySet()) {
+            Address key=e.getKey();
             Connection conn=e.getValue();
+            if(retain.test(key) || !conns.remove(key, conn))
+                continue;
             try {
                 conn.close(false); // https://redhat.atlassian.net/browse/JGRP-3045
             }
             catch(Throwable ignored) {
             }
         }
-        copy.clear();
+        locks.keySet().removeIf(retain.negate());
     }
 
     public void notifyConnectionClosed(Connection conn) {
